@@ -48,7 +48,7 @@ export const TABLES = {
     },
     recurring_payments: {
         columns: {
-            name: 'text', type: 'text', amount_cents: 'int', variable_amount: 'int', day_of_month: 'int',
+            name: 'text', type: 'text', amount_cents: 'int', variable_amount: 'int', auto_pay: 'int', every_months: 'int', day_of_month: 'int',
             account_id: 'fk:accounts', payment_method_id: 'fk:payment_methods', category_id: 'fk:categories',
             active: 'int', start_month: 'text', end_month: 'text'
         }

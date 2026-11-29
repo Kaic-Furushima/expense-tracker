@@ -48,6 +48,7 @@ export class Expenses {
             paymentMethodId: row.payment_method_id, paymentMethodName: row.pm_name ?? null,
             tags: tags.get(row.id) ?? [],
             installmentNumber: row.installment_number, installmentTotal: row.installment_total,
+            installmentGroup: row.installment_group ?? null,
             createdAt: row.created_at, updatedAt: row.updated_at, adjustment: !!row.adjustment
         };
     }
@@ -115,6 +116,13 @@ export class Expenses {
             rows = rows.slice(page * size, page * size + size);
         }
         return rows.map(r => this.response(r, tags));
+    }
+
+    /** Todas as parcelas das compras parceladas (pagas e a pagar), agrupadas por compra e em ordem. */
+    installments() {
+        const tags = this.tagsByExpense();
+        return this.db.all(`${SELECT} where e.deleted_at is null and e.installment_group is not null
+            order by e.installment_group, e.installment_number`).map(r => this.response(r, tags));
     }
 
     /** O que ja foi digitado antes numa descricao (ultimo uso de cada nome), para preencher um lancamento novo. */

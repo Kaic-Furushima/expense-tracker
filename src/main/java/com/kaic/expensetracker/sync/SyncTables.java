@@ -71,7 +71,7 @@ public final class SyncTables {
             table("recurring_payments", List.of(text("name"), text("type"), cents("amount_cents", "amount"),
                     bool("variable_amount"), integer("day_of_month"), fk("account_id", "accounts"),
                     fk("payment_method_id", "payment_methods"), fk("category_id", "categories"), bool("active"),
-                    text("start_month"), text("end_month")), null, null, false),
+                    text("start_month"), text("end_month"), bool("auto_pay"), integer("every_months")), null, null, false),
             table("recurring_occurrences", List.of(fk("recurring_id", "recurring_payments"), text("occurrence_month"),
                     date("due_date"), text("status"), date("paid_date"), cents("amount_cents", "amount"),
                     fk("expense_id", "expenses")), List.of("recurring_id", "occurrence_month"), null, false),

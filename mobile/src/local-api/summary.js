@@ -1,4 +1,5 @@
 import {addMonths, firstDay, fromCents, isoDate, lastDay} from './util.js';
+import {hits} from './recurring.js';
 
 const TREND_MONTHS = 6;
 /** Quantos meses para tras a "sobra acumulada" olha, no maximo. */
@@ -54,12 +55,12 @@ export class Summary {
         // Recurring payments whose occurrence of this month was not created yet (a future month, or a new month the app has not
         // synced yet) are still to come: they count with the amount of the rule. Variable amounts are unknown, so they stay out.
         if (month >= isoDate(this.db.clock()).slice(0, 7)) {
-            for (const r of this.db.all(`select r.type, r.account_id, r.amount_cents from recurring_payments r
+            for (const r of this.db.all(`select r.type, r.account_id, r.amount_cents, r.start_month, r.every_months from recurring_payments r
                                          where r.active = 1 and r.variable_amount = 0 and r.amount_cents is not null and r.start_month <= ?
                                            and (r.end_month is null or r.end_month >= ?)
                                            and not exists (select 1 from recurring_occurrences o where o.recurring_id = r.id and o.occurrence_month = ?)`,
                 [month, month, month])) {
-                if (!(accountId == null ? inView(r.account_id) : accountId === r.account_id)) continue;
+                if (!hits(r, month) || !(accountId == null ? inView(r.account_id) : accountId === r.account_id)) continue;
                 if (r.type === 'INCOME') pendingIncome += r.amount_cents;
                 else pendingExpense += r.amount_cents;
             }

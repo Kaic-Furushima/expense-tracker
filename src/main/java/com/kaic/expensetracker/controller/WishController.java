@@ -59,6 +59,25 @@ public class WishController {
         service.delete(id);
     }
 
+    /**
+     * Notes down an expense that was entered straight away as a goal that was already bought. Body: the price that was
+     * expected and, optionally, another name, a note, a link or the pot.
+     */
+    @PostMapping("/from-expense/{expenseId}")
+    public ResponseEntity<WishResponse> fromExpense(@PathVariable Long expenseId, @Valid @RequestBody FromExpenseRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(service.fromExpense(expenseId,
+                new WishService.Draft(request.name(), request.estimatedPrice(), request.notes(), request.url(), request.potId()))));
+    }
+
+    public record FromExpenseRequest(
+            @Size(max = 120, message = "O nome pode ter até 120 caracteres.") String name,
+            @DecimalMin(value = "0.01", message = "O preço deve ser de pelo menos 0,01.")
+            @DecimalMax(value = "999999999.99", message = "O preço é alto demais.") BigDecimal estimatedPrice,
+            @Size(max = 255, message = "A observação pode ter até 255 caracteres.") String notes,
+            @Size(max = 500, message = "O link pode ter até 500 caracteres.") String url,
+            Long potId) {
+    }
+
     /** Records the real price and the account, creating the expense. */
     @PostMapping("/{id}/buy")
     public WishResponse buy(@PathVariable Long id, @Valid @RequestBody BuyRequest request) {

@@ -133,3 +133,60 @@ describe('parcelas com plano proprio', () => {
         assert.deepEqual(group().map(e => e.date), ['2026-05-10', '2026-06-10']);
     });
 });
+
+describe('compras parceladas', () => {
+    const base = {name: 'TV', amount: 300, date: '2026-05-10', type: 'EXPENSE'};
+
+    it('GET /expenses/installments traz todas as parcelas, por compra e em ordem, sem a lixeira', () => {
+        const tv = ok('POST', '/expenses', {...base, installments: 3});
+        ok('POST', '/expenses', {...base, name: 'Sofa', amount: 200, installments: 2});
+        ok('POST', '/expenses', {...base, name: 'Cafe', amount: 10});
+        const all = ok('GET', '/expenses/installments');
+        assert.equal(all.length, 5);
+        assert.ok(all.every(e => e.installmentGroup));
+        const tvs = all.filter(e => e.installmentGroup === tv.installmentGroup);
+        assert.deepEqual(tvs.map(e => e.installmentNumber), [1, 2, 3]);
+        ok('DELETE', `/expenses/${tvs[2].id}`);
+        assert.equal(ok('GET', '/expenses/installments').length, 4);
+    });
+
+    it('valor de cada parcela: com todos os valores no plano, o total e a soma deles', () => {
+        ok('POST', '/expenses', {...base, amount: 150, installmentPlan: [
+            {date: '2026-05-10', amount: 50}, {date: '2026-06-10', amount: 50}, {date: '2026-07-10', amount: 50}]});
+        assert.deepEqual(ok('GET', '/expenses/installments').map(e => e.amount), [50, 50, 50]);
+    });
+});
+
+describe('lancamento vira meta', () => {
+    const base = {name: 'Fone', amount: 250, date: '2026-05-10', type: 'EXPENSE'};
+
+    it('entra na lista de desejos como comprado, com o preco esperado e o que custou', () => {
+        const tx = ok('POST', '/expenses', base);
+        const wish = ok('POST', `/wishes/from-expense/${tx.id}`, {estimatedPrice: 200, notes: 'era meta'});
+        assert.equal(wish.status, 'BOUGHT');
+        assert.equal(wish.name, 'Fone');
+        assert.equal(wish.estimatedPrice, 200);
+        assert.equal(wish.realPrice, 250);
+        assert.equal(wish.purchaseDate, '2026-05-10');
+        assert.equal(wish.expenseId, tx.id);
+        assert.equal(wish.notes, 'era meta');
+        assert.equal(status('POST', `/wishes/from-expense/${tx.id}`, {}), 409);
+    });
+
+    it('compra parcelada: custo e a compra toda e o link e a 1a parcela; nao duplica por outra parcela', () => {
+        const first = ok('POST', '/expenses', {...base, amount: 300, installments: 3});
+        const third = ok('GET', '/expenses/installments').find(e => e.installmentNumber === 3);
+        const wish = ok('POST', `/wishes/from-expense/${third.id}`, {name: 'Fone novo'});
+        assert.equal(wish.realPrice, 300);
+        assert.equal(wish.expenseId, first.id);
+        assert.equal(wish.name, 'Fone novo');
+        assert.equal(wish.estimatedPrice, null);
+        assert.equal(status('POST', `/wishes/from-expense/${first.id}`, {}), 409);
+    });
+
+    it('receita nao vira meta; lancamento inexistente da 404', () => {
+        const income = ok('POST', '/expenses', {...base, type: 'INCOME'});
+        assert.equal(status('POST', `/wishes/from-expense/${income.id}`, {}), 400);
+        assert.equal(status('POST', '/wishes/from-expense/9999', {}), 404);
+    });
+});

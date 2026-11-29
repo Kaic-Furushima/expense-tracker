@@ -168,4 +168,63 @@ class InstallmentsAndFiltersTest {
                 .stream().map(ExpenseResponse::name).toList());
         assertEquals(0, controller.getAll(null, null, null, null, null, "_", null, null).size());
     }
+
+    @Test
+    void theInstallmentsListBringsEveryInstallmentOfEveryPurchaseByGroupAndLeavesTheTrashOut() {
+        Account bank = account("Parcelas lista", AccountType.CHECKING);
+        ExpenseResponse tv = controller.create(buy("TV", "300.00", LocalDate.of(2026, 1, 10), bank, 3)).getBody();
+        controller.create(buy("Sofa", "200.00", LocalDate.of(2026, 1, 10), bank, 2));
+        controller.create(buy("Cafe", "10.00", LocalDate.of(2026, 1, 10), bank, null));
+
+        List<ExpenseResponse> all = controller.installments();
+        assertEquals(5, all.size());
+        assertTrue(all.stream().allMatch(e -> e.installmentGroup() != null));
+        List<ExpenseResponse> tvs = all.stream().filter(e -> e.installmentGroup().equals(tv.installmentGroup())).toList();
+        assertEquals(List.of(1, 2, 3), tvs.stream().map(ExpenseResponse::installmentNumber).toList());
+
+        expenseService.deleteFollowing(tvs.get(2).id());
+        assertEquals(4, controller.installments().size());
+    }
+
+    @Test
+    void anInstallmentPlanWithEveryAmountGivenKeepsThemAsTheyAre() {
+        Account bank = account("Parcelas iguais", AccountType.CHECKING);
+        Expense template = new Expense();
+        template.setName("Curso");
+        template.setAmount(new BigDecimal("150.00"));
+        template.setDate(LocalDate.of(2026, 3, 5));
+        template.setType(TransactionType.EXPENSE);
+        template.setStatus(ExpenseStatus.PAID);
+        template.setAccount(bank);
+        List<ExpenseService.Slot> plan = List.of(
+                new ExpenseService.Slot(LocalDate.of(2026, 3, 5), null, new BigDecimal("50.00")),
+                new ExpenseService.Slot(LocalDate.of(2026, 4, 5), null, new BigDecimal("50.00")),
+                new ExpenseService.Slot(LocalDate.of(2026, 5, 5), null, new BigDecimal("50.00")));
+        List<Expense> created = expenseService.saveInstallments(template, plan);
+        assertEquals(List.of(new BigDecimal("50.00"), new BigDecimal("50.00"), new BigDecimal("50.00")),
+                created.stream().map(Expense::getAmount).toList());
+    }
+
+    @Autowired private com.kaic.expensetracker.service.WishService wishService;
+
+    @Test
+    void anExpenseCanBeNotedDownAsAGoalThatWasAlreadyBought() {
+        Account bank = account("Meta banco", AccountType.CHECKING);
+        ExpenseResponse first = controller.create(buy("Bike", "900.00", LocalDate.of(2026, 2, 3), bank, 3)).getBody();
+        Long third = group(first.id()).get(2).getId();
+
+        com.kaic.expensetracker.model.WishItem wish = wishService.fromExpense(third,
+                new com.kaic.expensetracker.service.WishService.Draft(null, new BigDecimal("1000"), "era meta", null, null));
+
+        assertEquals(com.kaic.expensetracker.model.WishStatus.BOUGHT, wish.getStatus());
+        assertEquals("Bike", wish.getName());
+        assertEquals(new BigDecimal("1000.00"), wish.getEstimatedPrice());
+        assertEquals(new BigDecimal("900.00"), wish.getRealPrice());
+        assertEquals(first.id(), wish.getExpense().getId());
+        assertEquals(LocalDate.of(2026, 2, 3), wish.getPurchaseDate());
+        ResponseStatusException again = assertThrows(ResponseStatusException.class, () -> wishService.fromExpense(first.id(),
+                new com.kaic.expensetracker.service.WishService.Draft(null, null, null, null, null)));
+        assertEquals(409, again.getStatusCode().value());
+        wishService.delete(wish.getId());
+    }
 }

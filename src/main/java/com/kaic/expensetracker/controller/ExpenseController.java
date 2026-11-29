@@ -157,6 +157,15 @@ public class ExpenseController {
                                String tag) {
     }
 
+    /**
+     * Every installment of the purchases split in installments (paid and to pay), grouped by purchase
+     * ({@code installmentGroup}) and in order; the screen "Compras parceladas" builds one card per purchase from it.
+     */
+    @GetMapping("/installments")
+    public List<ExpenseResponse> installments() {
+        return expenseService.findInstallments().stream().map(ExpenseResponse::fromEntity).toList();
+    }
+
     @GetMapping("/{id}")
     public ExpenseResponse getById(@PathVariable Long id) {
         return expenseService.findById(id)
@@ -317,6 +326,7 @@ public class ExpenseController {
             List<String> tags,
             Integer installmentNumber,
             Integer installmentTotal,
+            String installmentGroup,
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             boolean adjustment
@@ -339,7 +349,7 @@ public class ExpenseController {
                     m == null ? null : m.getId(),
                     m == null ? null : m.getName(),
                     e.getTags().stream().map(Tag::getName).sorted().toList(),
-                    e.getInstallmentNumber(), e.getInstallmentTotal(),
+                    e.getInstallmentNumber(), e.getInstallmentTotal(), e.getInstallmentGroup(),
                     e.getCreatedAt(), e.getUpdatedAt(), e.isAdjustment());
         }
     }

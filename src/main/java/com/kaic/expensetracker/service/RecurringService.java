@@ -57,7 +57,18 @@ public class RecurringService {
     /** Fields of a recurring payment, as typed by the user. */
     public record Draft(String name, TransactionType type, BigDecimal amount, boolean variableAmount, int dayOfMonth,
                         Long accountId, Long paymentMethodId, Long categoryId,
-                        boolean active, String startMonth, String endMonth) {
+                        boolean active, String startMonth, String endMonth, boolean autoPay, int everyMonths) {
+        public Draft(String name, TransactionType type, BigDecimal amount, boolean variableAmount, int dayOfMonth,
+                     Long accountId, Long paymentMethodId, Long categoryId,
+                     boolean active, String startMonth, String endMonth, boolean autoPay) {
+            this(name, type, amount, variableAmount, dayOfMonth, accountId, paymentMethodId, categoryId, active, startMonth, endMonth, autoPay, 1);
+        }
+
+        public Draft(String name, TransactionType type, BigDecimal amount, boolean variableAmount, int dayOfMonth,
+                     Long accountId, Long paymentMethodId, Long categoryId,
+                     boolean active, String startMonth, String endMonth) {
+            this(name, type, amount, variableAmount, dayOfMonth, accountId, paymentMethodId, categoryId, active, startMonth, endMonth, false, 1);
+        }
     }
 
     public List<RecurringPayment> findAll() {
@@ -83,6 +94,20 @@ public class RecurringService {
         RecurringPayment payment = getOrThrow(id);
         apply(payment, draft);
         RecurringPayment saved = payments.save(payment);
+        // Moving the start month later removes every occurrence before it; the transactions they created (for example
+        // paid automatically on creation) go to the trash, so the amounts leave the balance.
+        occurrences.findByRecurring(saved).stream()
+                .filter(o -> o.getExpense() != null && o.getMonth().compareTo(saved.getStartMonth()) < 0)
+                .map(o -> o.getExpense().getId())
+                .toList()
+                .forEach(expenseService::deleteById);
+        occurrences.findByRecurring(saved).stream()
+                .filter(o -> o.getMonth().compareTo(saved.getStartMonth()) < 0)
+                .forEach(occurrences::delete);
+        // A new start month or interval also drops the pending ones that no longer fall on the schedule.
+        occurrences.findByRecurring(saved).stream()
+                .filter(o -> o.getStatus() == OccurrenceStatus.PENDING && !saved.hits(YearMonth.parse(o.getMonth())))
+                .forEach(occurrences::delete);
         // A new amount only applies from now on: pending occurrences follow the rule, paid ones keep their value.
         occurrences.findByRecurring(saved).stream()
                 .filter(o -> o.getStatus() == OccurrenceStatus.PENDING)
@@ -132,6 +157,27 @@ public class RecurringService {
     }
 
     /**
+     * The occurrence of a rule in a month, created now if it does not exist yet: lets a payment of a month still to
+     * come be paid (or skipped) ahead of time, for example on the 26th for one due on the 1st of next month.
+     */
+    @Transactional
+    public synchronized RecurringOccurrence occurrenceFor(Long recurringId, YearMonth month) {
+        RecurringPayment payment = getOrThrow(recurringId);
+        if (!payment.isActive() || month.isBefore(payment.start()) || (payment.end() != null && month.isAfter(payment.end()))
+                || !payment.hits(month)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este pagamento não acontece neste mês.");
+        }
+        return occurrences.findFirstByRecurringAndMonth(payment, month.toString()).orElseGet(() -> {
+            RecurringOccurrence occurrence = new RecurringOccurrence();
+            occurrence.setRecurring(payment);
+            occurrence.setMonth(month.toString());
+            occurrence.setDueDate(dueDate(month, payment.getDayOfMonth()));
+            occurrence.setAmount(payment.isVariableAmount() ? null : payment.getAmount());
+            return occurrences.save(occurrence);
+        });
+    }
+
+    /**
      * Creates the occurrences that are missing from each rule's start up to the current month and, when automatic
      * payment is on, pays the ones that are due. Safe to call repeatedly (and after the app was closed for days).
      */
@@ -143,7 +189,7 @@ public class RecurringService {
         for (RecurringPayment payment : payments.findByActiveTrue()) {
             YearMonth last = payment.end() == null || payment.end().isAfter(now) ? now : payment.end();
             for (YearMonth m = payment.start(); !m.isAfter(last); m = m.plusMonths(1)) {
-                if (!occurrences.existsByRecurringAndMonth(payment, m.toString())) {
+                if (payment.hits(m) && !occurrences.existsByRecurringAndMonth(payment, m.toString())) {
                     RecurringOccurrence occurrence = new RecurringOccurrence();
                     occurrence.setRecurring(payment);
                     occurrence.setMonth(m.toString());
@@ -154,13 +200,13 @@ public class RecurringService {
             }
         }
 
-        if (settings.autoPayRecurring()) {
+        {
             YearMonth oldest = now.minusMonths(AUTO_PAY_LOOKBACK_MONTHS);
             for (RecurringOccurrence o : occurrences.findByStatusAndDueDateLessThanEqual(OccurrenceStatus.PENDING, today)) {
                 RecurringPayment p = o.getRecurring();
                 boolean recent = !YearMonth.parse(o.getMonth()).isBefore(oldest);
                 // a pending occurrence that carries a paid date was undone by the user: it stays overdue until paid by hand
-                if (p.isActive() && !p.isVariableAmount() && recent && o.getPaidDate() == null) {
+                if (p.isActive() && p.isAutoPay() && !p.isVariableAmount() && recent && o.getPaidDate() == null) {
                     pay(o, o.getDueDate(), null, null, null);
                 }
             }
@@ -208,7 +254,7 @@ public class RecurringService {
         // the due date follows the rule as it is now (the day may have been changed after this one was paid)
         LocalDate due = dueDate(YearMonth.parse(occurrence.getMonth()), rule.getDayOfMonth());
         LocalDate today = LocalDate.now(clock);
-        boolean paidAgain = settings.autoPayRecurring() && rule.isActive() && !rule.isVariableAmount() && !due.isAfter(today);
+        boolean paidAgain = rule.isAutoPay() && rule.isActive() && !rule.isVariableAmount() && !due.isAfter(today);
         occurrence.setDueDate(due);
         occurrence.setStatus(OccurrenceStatus.PENDING);
         occurrence.setPaidDate(paidAgain ? today : null);
@@ -290,6 +336,8 @@ public class RecurringService {
         payment.setPaymentMethod(d.paymentMethodId() == null ? null : paymentMethodService.getOrThrow(d.paymentMethodId()));
         payment.setCategory(d.categoryId() == null ? null : categoryService.getOrThrow(d.categoryId()));
         payment.setActive(d.active());
+        payment.setAutoPay(d.autoPay() && !d.variableAmount());
+        payment.setEveryMonths(Math.min(Math.max(d.everyMonths(), 1), 120));
         payment.setStartMonth(start.toString());
         payment.setEndMonth(end == null ? null : end.toString());
     }

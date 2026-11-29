@@ -36,7 +36,7 @@ const FROM_H2 = {
         updated_at: ['updated_at', 'ts'], deleted_at: ['deleted_at', 'ts']
     },
     recurring_payments: {
-        id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], name: 'name', type: 'type', amount_cents: ['amount', 'cents'], variable_amount: ['variable_amount', 'bool'],
+        id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], name: 'name', type: 'type', amount_cents: ['amount', 'cents'], variable_amount: ['variable_amount', 'bool'], auto_pay: ['auto_pay', 'bool'], every_months: 'every_months',
         day_of_month: 'day_of_month', account_id: 'account_id', payment_method_id: 'payment_method_id', category_id: 'category_id',
         active: ['active', 'bool'], start_month: 'start_month', end_month: 'end_month'
     },

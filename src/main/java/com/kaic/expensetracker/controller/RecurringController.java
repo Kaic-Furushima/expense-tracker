@@ -75,6 +75,12 @@ public class RecurringController {
                 .toList();
     }
 
+    /** The occurrence of a rule in a month, created if it does not exist yet (to pay a future month ahead of time). */
+    @PostMapping("/{id}/occurrences")
+    public OccurrenceResponse occurrenceFor(@PathVariable Long id, @RequestParam YearMonth month) {
+        return OccurrenceResponse.fromEntity(service.occurrenceFor(id, month));
+    }
+
     /** Pays an occurrence now or on the chosen date (for example the 28th for a payment due on the 30th). */
     @PostMapping("/occurrences/{id}/pay")
     public OccurrenceResponse pay(@PathVariable Long id, @RequestBody(required = false) PayRequest request) {
@@ -115,12 +121,14 @@ public class RecurringController {
             Long categoryId,
             Boolean active,
             String startMonth,
-            String endMonth) {
+            String endMonth,
+            Boolean autoPay,
+            Integer everyMonths) {
 
         RecurringService.Draft toDraft() {
             return new RecurringService.Draft(name, type, amount, Boolean.TRUE.equals(variableAmount), dayOfMonth,
                     accountId, paymentMethodId, categoryId,
-                    active == null || active, startMonth, endMonth);
+                    active == null || active, startMonth, endMonth, Boolean.TRUE.equals(autoPay), everyMonths == null ? 1 : everyMonths);
         }
     }
 
@@ -128,7 +136,7 @@ public class RecurringController {
                                     int dayOfMonth, Long accountId, String accountName, Long paymentMethodId,
                                     String paymentMethodName, Long categoryId, String categoryName, String categoryIcon,
                                     String categoryColor, boolean active,
-                                    String startMonth, String endMonth, long createdCount) {
+                                    String startMonth, String endMonth, long createdCount, boolean autoPay, int everyMonths) {
         static RecurringResponse fromEntity(RecurringPayment p, long createdCount) {
             return new RecurringResponse(p.getId(), p.getName(), p.getType(), p.getAmount(), p.isVariableAmount(),
                     p.getDayOfMonth(), p.getAccount().getId(), p.getAccount().getName(),
@@ -138,7 +146,7 @@ public class RecurringController {
                     p.getCategory() == null ? null : p.getCategory().getName(),
                     p.getCategory() == null ? null : p.getCategory().getIcon(),
                     p.getCategory() == null ? null : p.getCategory().getColor(),
-                    p.isActive(), p.getStartMonth(), p.getEndMonth(), createdCount);
+                    p.isActive(), p.getStartMonth(), p.getEndMonth(), createdCount, p.isAutoPay(), p.every());
         }
     }
 

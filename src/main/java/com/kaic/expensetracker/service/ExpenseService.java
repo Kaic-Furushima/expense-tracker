@@ -285,6 +285,16 @@ public class ExpenseService {
         return expenseRepository.findByStatusOrderByDateAscIdAsc(ExpenseStatus.PENDING);
     }
 
+    /** The installments of one purchase, in order. */
+    public List<Expense> installmentsOf(String group) {
+        return expenseRepository.findByInstallmentGroupAndInstallmentNumberGreaterThanEqualOrderByInstallmentNumberAsc(group, 1);
+    }
+
+    /** Every installment of every purchase split in installments, grouped by purchase and in order. */
+    public List<Expense> findInstallments() {
+        return expenseRepository.findByInstallmentGroupIsNotNullOrderByInstallmentGroupAscInstallmentNumberAsc();
+    }
+
     public Optional<Expense> findById(Long id) {
         return expenseRepository.findById(id);
     }
@@ -484,4 +494,4 @@ public class ExpenseService {
         return text.trim().toLowerCase().replaceFirst("^#", "");
     }
 }
-
+

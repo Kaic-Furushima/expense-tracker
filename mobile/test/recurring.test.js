@@ -16,6 +16,8 @@ const ok = (method, url, body) => {
 };
 const rule = (extra = {}) => ok('POST', '/recurring', {name: 'Aluguel', amount: 1000, dayOfMonth: 5, startMonth: '2026-05', ...extra});
 const occurrences = month => ok('GET', `/recurring/occurrences?month=${month}`);
+/** O pagamento automatico e escolha de cada regra: liga nas que existem. */
+const autoPayAll = () => { for (const r of ok('GET', '/recurring')) ok('PUT', `/recurring/${r.id}`, {...r, autoPay: true}); };
 
 beforeEach(() => {
     api = createApi(new SQL.Database(), {clock: () => new Date(2026, 4, 15, 12, 0, 0), newId: () => `r-${++n}`}); // 15/05/2026
@@ -49,6 +51,16 @@ describe('regras', () => {
         assert.equal(occurrences('2026-03').filter(o => o.name === 'Acabou').length, 1);
         rule({name: 'Parada', active: false});
         assert.equal(occurrences('2026-05').filter(o => o.name === 'Parada').length, 0);
+    });
+
+    it('um pagamento do mes seguinte pode ser pago adiantado', () => {
+        const r = rule({name: 'Faculdade', amount: 230.71, dayOfMonth: 1});
+        const o = ok('POST', `/recurring/${r.id}/occurrences?month=2026-06`);
+        assert.deepEqual([o.dueDate, o.status, o.amount], ['2026-06-01', 'PENDING', 230.71]);
+        assert.equal(ok('POST', `/recurring/${r.id}/occurrences?month=2026-06`).id, o.id); // nao cria de novo
+        assert.equal(ok('POST', `/recurring/occurrences/${o.id}/pay`, {date: '2026-05-26'}).status, 'PAID');
+        assert.equal(occurrences('2026-06').length, 1);
+        assert.equal(call('POST', `/recurring/${r.id}/occurrences?month=2026-04`).status, 400); // antes do inicio
     });
 
     it('valida os campos', () => {
@@ -196,7 +208,7 @@ describe('desfazer o pagamento', () => {
 
     it('com o automatico ligado e o vencimento passado fica pendente (atrasada) e o automatico nao paga de novo', () => {
         rule({dayOfMonth: 1});
-        ok('PUT', '/api/settings', {autoPayRecurring: true});
+        autoPayAll();
         const o = occurrences('2026-05')[0];
         assert.equal(o.status, 'PAID');
         const back = ok('POST', `/recurring/occurrences/${o.id}/unpay`);
@@ -211,7 +223,7 @@ describe('desfazer o pagamento', () => {
 
     it('com o automatico ligado e o vencimento ainda por vir, volta a pendente', () => {
         rule({dayOfMonth: 20});
-        ok('PUT', '/api/settings', {autoPayRecurring: true});
+        autoPayAll();
         const o = occurrences('2026-05')[0];
         ok('POST', `/recurring/occurrences/${o.id}/pay`, {});
         assert.equal(ok('POST', `/recurring/occurrences/${o.id}/unpay`).status, 'PENDING');
@@ -220,7 +232,7 @@ describe('desfazer o pagamento', () => {
 
     it('regra criada no proprio dia de vencimento e paga sozinha: mudar o dia e desfazer deixa pendente no dia novo', () => {
         const r = rule({name: 'Criada hoje', dayOfMonth: 15}); // hoje e dia 15
-        ok('PUT', '/api/settings', {autoPayRecurring: true});
+        autoPayAll();
         const paid = occurrences('2026-05').find(x => x.name === 'Criada hoje');
         assert.deepEqual([paid.status, paid.paidDate], ['PAID', '2026-05-15']);
         ok('PUT', `/recurring/${r.id}`, {...r, dayOfMonth: 18}); // uma ocorrencia paga nao muda com a regra
@@ -256,7 +268,7 @@ describe('pagamento automatico', () => {
         const off = rule({name: 'Inativa', dayOfMonth: 1, startMonth: '2026-05'});
         ok('PUT', `/recurring/${off.id}`, {...off, active: false});
 
-        ok('PUT', '/api/settings', {autoPayRecurring: true});
+        autoPayAll();
 
         const status = (month, name) => occurrences(month).find(o => o.name === name)?.status;
         assert.equal(status('2026-05', 'Fixa venceu'), 'PAID');
@@ -272,9 +284,48 @@ describe('pagamento automatico', () => {
         assert.equal(ok('GET', '/expenses?q=Fixa venceu').length, 2);
     });
 
+    it('mudar o mes inicial: adiar tira as pendentes anteriores, adiantar cria as que faltam', () => {
+        const r = rule({name: 'Plano', dayOfMonth: 20, startMonth: '2026-03'});
+        assert.equal(occurrences('2026-03').length, 1);
+        ok('PUT', `/recurring/${r.id}`, {...r, startMonth: '2026-05'});
+        assert.equal(occurrences('2026-03').length, 0);
+        assert.equal(occurrences('2026-05').length, 1);
+        ok('PUT', `/recurring/${r.id}`, {...r, startMonth: '2026-04'});
+        assert.equal(occurrences('2026-04').length, 1);
+    });
+
+    it('adiar o inicio de uma regra que ja foi paga sozinha apaga a ocorrencia e manda o lancamento para a lixeira', () => {
+        const r = rule({name: 'Dentista', dayOfMonth: 11, startMonth: '2026-05', autoPay: true}); // hoje e dia 15: ja venceu e foi paga
+        assert.equal(occurrences('2026-05')[0].status, 'PAID');
+        assert.equal(ok('GET', '/expenses').length, 1);
+        ok('PUT', `/recurring/${r.id}`, {...r, startMonth: '2026-06'});
+        assert.equal(occurrences('2026-05').length, 0);
+        assert.equal(ok('GET', '/expenses').length, 0);
+    });
+
+    it('a cada 3 meses: so tem ocorrencia de 3 em 3 meses a partir do inicio', () => {
+        const r = rule({name: 'Seguro', dayOfMonth: 10, startMonth: '2026-02', everyMonths: 3});
+        assert.equal(r.everyMonths, 3);
+        const has = m => occurrences(m).filter(o => o.name === 'Seguro').length;
+        assert.deepEqual(['2026-02', '2026-03', '2026-04', '2026-05'].map(has), [1, 0, 0, 1]);
+        ok('PUT', `/recurring/${r.id}`, {...r, everyMonths: 2});
+        assert.equal(has('2026-05'), 0); // a pendente de maio saiu do novo calendario (fev, abr, jun)
+        assert.equal(has('2026-04'), 1);
+    });
+
+    it('por padrao a regra nao e automatica: vencida, continua pendente; so a que foi ligada e paga sozinha', () => {
+        const manual = rule({name: 'Manual', dayOfMonth: 1});
+        rule({name: 'Auto', dayOfMonth: 1, autoPay: true});
+        assert.equal(manual.autoPay, false);
+        const status = name => occurrences('2026-05').find(x => x.name === name).status;
+        assert.deepEqual([status('Manual'), status('Auto')], ['PENDING', 'PAID']);
+        const variable = rule({name: 'Var', variableAmount: true, amount: undefined, autoPay: true});
+        assert.equal(variable.autoPay, false); // valor variavel sempre pede confirmacao
+    });
+
     it('nao paga antes do vencimento (dia 18 no dia 15 continua pendente)', () => {
         rule({name: 'Conta do dia 18', dayOfMonth: 18, startMonth: '2026-05'});
-        ok('PUT', '/api/settings', {autoPayRecurring: true});
+        autoPayAll();
         const o = occurrences('2026-05').find(x => x.name === 'Conta do dia 18');
         assert.deepEqual([o.status, o.dueDate], ['PENDING', '2026-05-18']);
         assert.equal(ok('GET', '/expenses').length, 0);

@@ -58,7 +58,7 @@ function renderProfilesPage() {
             <button class="row" id="new-profile"><span class="avatar" style="background:var(--primary-soft)">${ico('plus')}</span><span class="grow title">Novo perfil</span></button>
         </div>
         ${(p.trashed || []).length ? `<h2 class="section-title">Lixeira de perfis</h2>
-            <p class="small muted">Perfis removidos ficam aqui até restaurar ou excluir. Nada é apagado antes disso.</p>
+            <p class="small muted">Perfis removidos ficam aqui até você restaurar ou excluir.</p>
             <div class="list">${p.trashed.map(x => `<button class="row" data-trashed="${x.id}">${profileAvatar(x)}
                 <span class="grow"><span class="title">${esc(x.name)}</span><span class="small muted">Removido em ${new Date(x.trashedAt).toLocaleDateString()}</span></span>
                 <span class="muted">${ico('trash')}</span></button>`).join('')}</div>` : ''}</div>`;

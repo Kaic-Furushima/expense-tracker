@@ -70,7 +70,7 @@ final class MobileBackupImporter {
                     text("description"), text("invoice_month"), ts("created_at"), UPDATED, ts("deleted_at")),
             table("recurring_payments", ID, UUID_COL, UPDATED, text("name"), text("type"), cents("amount_cents", "amount"),
                     flag("variable_amount"), num("day_of_month"), num("account_id"), num("payment_method_id"), num("category_id"),
-                    flag("active"), text("start_month"), text("end_month")),
+                    flag("active"), text("start_month"), text("end_month"), flag("auto_pay"), num("every_months")),
             table("recurring_occurrences", ID, UUID_COL, UPDATED, num("recurring_id"), text("occurrence_month"), date("due_date"),
                     text("status"), date("paid_date"), cents("amount_cents", "amount"), num("expense_id")),
             table("pots", ID, UUID_COL, UPDATED, text("name"), text("color"), text("icon"), cents("goal_cents", "goal"), text("mode"),

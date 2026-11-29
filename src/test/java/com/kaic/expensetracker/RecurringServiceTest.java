@@ -43,6 +43,13 @@ class RecurringServiceTest {
                 true, startMonth, null));
     }
 
+    /** Turns on automatic payment for every rule created so far (it is a choice of each rule now). */
+    private void enableAutoPay() {
+        recurringService.findAll().forEach(p -> recurringService.update(p.getId(), new RecurringService.Draft(p.getName(), p.getType(),
+                p.getAmount(), p.isVariableAmount(), p.getDayOfMonth(), p.getAccount().getId(), null, null, p.isActive(),
+                p.getStartMonth(), p.getEndMonth(), true)));
+    }
+
     private List<RecurringOccurrence> thisMonth() {
         return recurringService.occurrencesOf(YearMonth.now());
     }
@@ -79,7 +86,7 @@ class RecurringServiceTest {
     void withAutoPayOnDueFixedPaymentsBecomeTransactions() {
         rule("Aluguel", "1450.00", false, 1, null);
         rule("Luz", null, true, 1, null);
-        settings.setBoolean(SettingsService.AUTO_PAY_RECURRING, true);
+        enableAutoPay();
         recurringService.sync();
         recurringService.sync();
 
@@ -90,6 +97,21 @@ class RecurringServiceTest {
         assertEquals(OccurrenceStatus.PAID, rent.getStatus());
         assertEquals(YearMonth.now().atDay(1), rent.getPaidDate());
         assertEquals(OccurrenceStatus.PENDING, power.getStatus());
+    }
+
+    @Test
+    void aPaymentOfNextMonthCanBePaidAheadOfTime() {
+        RecurringPayment p = rule("Faculdade", "230.71", false, 1, null);
+        YearMonth next = YearMonth.now().plusMonths(1);
+        RecurringOccurrence o = recurringService.occurrenceFor(p.getId(), next);
+        assertEquals(next.atDay(1), o.getDueDate());
+        assertEquals(o.getId(), recurringService.occurrenceFor(p.getId(), next).getId()); // not created twice
+
+        RecurringOccurrence paid = recurringService.pay(o.getId(), LocalDate.now(), null, null, null);
+        assertEquals(OccurrenceStatus.PAID, paid.getStatus());
+        recurringService.sync(); // the month arriving later does not create another one
+        assertEquals(1, recurringService.occurrencesOf(next).stream().filter(x -> x.getRecurring().getId().equals(p.getId())).count());
+        assertThrows(ResponseStatusException.class, () -> recurringService.occurrenceFor(p.getId(), YearMonth.now().minusMonths(1)));
     }
 
     @Test
@@ -126,9 +148,34 @@ class RecurringServiceTest {
     }
 
     @Test
+    void movingTheStartToNextMonthRemovesTheOccurrenceAndTrashesWhatAutoPayCreated() {
+        YearMonth month = YearMonth.now();
+        RecurringPayment p = rule("Dentista", "85.00", false, 1, month.toString());
+        enableAutoPay();
+        assertEquals(1, expenseService.getCount());
+
+        recurringService.update(p.getId(), new RecurringService.Draft("Dentista", TransactionType.EXPENSE,
+                new BigDecimal("85.00"), false, 1, null, null, null, true, month.plusMonths(1).toString(), null, true));
+
+        assertEquals(0, expenseService.getCount());
+        assertEquals(0, thisMonth().size());
+    }
+
+    @Test
+    void everyThreeMonthsOnlyCreatesAnOccurrenceEveryThirdMonth() {
+        YearMonth start = YearMonth.now().minusMonths(4);
+        recurringService.create(new RecurringService.Draft("Seguro", TransactionType.EXPENSE, new BigDecimal("90.00"), false, 10,
+                null, null, null, true, start.toString(), null, false, 3));
+        assertEquals(1, recurringService.occurrencesOf(start).size());
+        assertEquals(0, recurringService.occurrencesOf(start.plusMonths(1)).size());
+        assertEquals(0, recurringService.occurrencesOf(start.plusMonths(2)).size());
+        assertEquals(1, recurringService.occurrencesOf(start.plusMonths(3)).size());
+    }
+
+    @Test
     void deletingThePaymentTransactionSkipsTheOccurrenceSoAutoPayDoesNotRecreateIt() {
         rule("Seguro", "80.00", false, 1, null);
-        settings.setBoolean(SettingsService.AUTO_PAY_RECURRING, true);
+        enableAutoPay();
         recurringService.sync();
         RecurringOccurrence paid = thisMonth().get(0);
         assertEquals(OccurrenceStatus.PAID, paid.getStatus());
@@ -162,7 +209,7 @@ class RecurringServiceTest {
     @Test
     void unpayingADueOccurrenceWithAutoPayOnLeavesItOverdueAndNotPaidAgain() {
         rule("Seguro", "80.00", false, 1, null);
-        settings.setBoolean(SettingsService.AUTO_PAY_RECURRING, true);
+        enableAutoPay();
         recurringService.sync();
         RecurringOccurrence paid = thisMonth().get(0);
         assertEquals(OccurrenceStatus.PAID, paid.getStatus());
@@ -184,13 +231,13 @@ class RecurringServiceTest {
         int today = LocalDate.now().getDayOfMonth();
         int later = today <= 28 ? today + 3 : 1;
         RecurringPayment p = rule("Criada hoje", "40.00", false, today, month.toString());
-        settings.setBoolean(SettingsService.AUTO_PAY_RECURRING, true);
+        enableAutoPay();
         recurringService.sync();
         RecurringOccurrence paid = thisMonth().get(0);
         assertEquals(OccurrenceStatus.PAID, paid.getStatus());
 
         recurringService.update(p.getId(), new RecurringService.Draft("Criada hoje", TransactionType.EXPENSE,
-                new BigDecimal("40.00"), false, later, null, null, null, true, month.toString(), null));
+                new BigDecimal("40.00"), false, later, null, null, null, true, month.toString(), null, true));
         RecurringOccurrence back = recurringService.unpay(paid.getId());
 
         assertEquals(RecurringService.dueDate(month, later), back.getDueDate());

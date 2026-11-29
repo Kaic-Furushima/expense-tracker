@@ -35,6 +35,10 @@ public class RecurringPayment extends SyncEntity {
     @Column(name = "variable_amount", nullable = false)
     private boolean variableAmount;
 
+    /** Paid by itself on the due date (never for variable amounts). Null in rows synced from older versions: off. */
+    @Column(name = "auto_pay")
+    private Boolean autoPay = false;
+
     @Column(name = "day_of_month", nullable = false)
     private int dayOfMonth;
 
@@ -60,6 +64,24 @@ public class RecurringPayment extends SyncEntity {
     /** Last month (yyyy-MM) that gets an occurrence; null means it never ends. */
     @Column(name = "end_month", length = 7)
     private String endMonth;
+
+    /** Repeats every this many months (1 = monthly). Null in rows synced from older versions: 1. */
+    @Column(name = "every_months")
+    private Integer everyMonths = 1;
+
+    public int every() {
+        return everyMonths == null || everyMonths < 1 ? 1 : everyMonths;
+    }
+
+    /** Whether this rule has an occurrence in the month: from the start month, every {@link #every()} months. */
+    public boolean hits(YearMonth month) {
+        long diff = java.time.temporal.ChronoUnit.MONTHS.between(start(), month);
+        return diff >= 0 && diff % every() == 0;
+    }
+
+    public boolean isAutoPay() {
+        return Boolean.TRUE.equals(autoPay);
+    }
 
     public YearMonth start() {
         return YearMonth.parse(startMonth);

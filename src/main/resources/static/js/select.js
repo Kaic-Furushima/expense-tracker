@@ -69,8 +69,61 @@
         select.dispatchEvent(new Event('change', {bubbles: true}));
     }
 
+    /* Selects cujas opções são meses (aaaa-mm) abrem uma grade de meses com o ano em cima, como um calendário, e aceitam
+       qualquer mês (se ainda não é uma opção, ela é criada). A opção vazia ("Sem data final") vira um botão à parte. */
+    const isMonthSelect = select => {
+        const real = [...select.options].filter(o => o.value !== '');
+        return real.length > 0 && real.every(o => /^\d{4}-\d{2}$/.test(o.value));
+    };
+
+    function chooseMonth(select, value) {
+        if (value !== '' && ![...select.options].some(o => o.value === value)) {
+            const option = new Option(typeof monthLabel === 'function' ? monthLabel(value) : value, value);
+            const after = [...select.options].find(o => o.value !== '' && o.value > value);
+            select.add(option, after || null);
+        }
+        choose(select, value);
+    }
+
+    function openMonthPicker(select, opener) {
+        const title = titleOf(select);
+        const none = [...select.options].find(o => o.value === '');
+        const label = ym => (typeof monthLabel === 'function' ? monthLabel(ym).split(' ')[0] : ym.slice(5)).replace('.', '').slice(0, 3);
+        let year = Number((select.value || [...select.options].find(o => o.value)?.value || new Date().toISOString()).slice(0, 4));
+        const root = document.createElement('div');
+        root.className = 'overlay pick-overlay';
+        root.innerHTML = `<div class="sheet pick-sheet" role="dialog" aria-modal="true"${title ? ` aria-label="${esc(title)}"` : ''}>
+            <div class="grab"></div>
+            ${title ? `<h2>${esc(title)}</h2>` : ''}
+            <div class="mp-head"><button type="button" class="icon-btn" data-y="-1" aria-label="Ano anterior">${ico('chevron-left')}</button>
+                <strong class="mp-year"></strong><button type="button" class="icon-btn" data-y="1" aria-label="Próximo ano">${ico('chevron-right')}</button></div>
+            <div class="mp-grid"></div>
+            ${none ? `<button type="button" class="btn block mp-none${select.value === '' ? ' on' : ''}" style="margin-top:10px">${esc(none.textContent.trim())}</button>` : ''}
+        </div>`;
+        document.body.appendChild(root);
+        open = {root, select, opener};
+        const paint = () => {
+            root.querySelector('.mp-year').textContent = year;
+            root.querySelector('.mp-grid').innerHTML = Array.from({length: 12}, (_, i) => {
+                const ym = `${year}-${String(i + 1).padStart(2, '0')}`;
+                return `<button type="button" class="pick-item mp-cell${ym === select.value ? ' on' : ''}" data-ym="${ym}">${esc(label(ym))}</button>`;
+            }).join('');
+        };
+        paint();
+        root.addEventListener('mousedown', e => { if (e.target === root) closePicker(); });
+        root.addEventListener('click', e => {
+            const nav = e.target.closest('[data-y]');
+            if (nav) { year = Math.min(2100, Math.max(2000, year + Number(nav.dataset.y))); paint(); return; }
+            const cell = e.target.closest('.mp-cell');
+            if (cell) { chooseMonth(select, cell.dataset.ym); return; }
+            if (e.target.closest('.mp-none')) chooseMonth(select, '');
+        });
+        (root.querySelector('.mp-cell.on') || root.querySelector('.mp-cell')).focus();
+    }
+
     function openPicker(select, opener) {
         if (open || select.disabled) return;
+        if (isMonthSelect(select)) return openMonthPicker(select, opener);
         const options = [...select.options];
         const title = titleOf(select);
         const root = document.createElement('div');

@@ -25,7 +25,7 @@ import {Upcoming} from './upcoming.js';
 import {Wishes} from './wishes.js';
 import {isoDate} from './util.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const NOT_YET = 'Este recurso ainda não está disponível no aplicativo do celular.';
 
 /**
@@ -109,6 +109,7 @@ function registerRoutes(r, {db, settings, catalog, expenses, transfers, invoices
     // lancamentos
     r.get('/expenses', ({query}) => expenses.list(query));
     r.get('/expenses/suggestions', ({query}) => expenses.suggestions(query.q));
+    r.get('/expenses/installments', () => expenses.installments());
     r.post('/expenses/batch', ({body}) => expenses.batch(body ?? {}));
     r.get('/expenses/:id', ({params}) => expenses.get(Number(params.id)));
     r.post('/expenses', ({body}) => created(expenses.create(body ?? {})));
@@ -132,6 +133,7 @@ function registerRoutes(r, {db, settings, catalog, expenses, transfers, invoices
     r.get('/recurring', () => recurring.rules());
     r.post('/recurring', ({body}) => created(recurring.create(body ?? {})));
     r.get('/recurring/occurrences', ({query}) => recurring.occurrencesOf(query.month || thisMonth(db)));
+    r.post('/recurring/:id/occurrences', ({params, query}) => recurring.occurrenceFor(Number(params.id), query.month));
     r.post('/recurring/occurrences/:id/pay', ({params, body}) => recurring.pay(Number(params.id), body ?? {}));
     r.post('/recurring/occurrences/:id/skip', ({params}) => recurring.skip(Number(params.id)));
     r.post('/recurring/occurrences/:id/unpay', ({params}) => recurring.unpay(Number(params.id)));
@@ -173,6 +175,7 @@ function registerRoutes(r, {db, settings, catalog, expenses, transfers, invoices
     r.post('/wishes', ({body}) => created(wishes.create(body ?? {})));
     r.put('/wishes/:id', ({params, body}) => wishes.update(Number(params.id), body ?? {}));
     r.delete('/wishes/:id', ({params}) => wishes.delete(Number(params.id)));
+    r.post('/wishes/from-expense/:id', ({params, body}) => created(wishes.fromExpense(Number(params.id), body ?? {})));
     r.post('/wishes/:id/buy', ({params, body}) => wishes.buy(Number(params.id), body ?? {}));
     r.post('/wishes/:id/discard', ({params}) => wishes.discard(Number(params.id)));
     r.post('/wishes/:id/restore', ({params}) => wishes.restore(Number(params.id)));

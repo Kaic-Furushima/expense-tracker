@@ -25,6 +25,9 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long>, JpaSpec
 
     List<Expense> findByAccountIdOrderByDateAscIdAsc(Long accountId);
 
+    /** Every installment of every purchase (not trashed), by purchase and number. */
+    List<Expense> findByInstallmentGroupIsNotNullOrderByInstallmentGroupAscInstallmentNumberAsc();
+
     /** The installments of a purchase from the given one on (same group, number >= given), in order. */
     List<Expense> findByInstallmentGroupAndInstallmentNumberGreaterThanEqualOrderByInstallmentNumberAsc(
             String installmentGroup, Integer installmentNumber);

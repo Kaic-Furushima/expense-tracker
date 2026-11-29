@@ -8,13 +8,22 @@ const AUTO_PAY_LOOKBACK_MONTHS = 1;
 const pad = n => String(n).padStart(2, '0');
 
 /** Dia 30 ou 31 num mes mais curto cai no ultimo dia do mes. */
+/** Meses entre dois "aaaa-mm". */
+const monthsBetween = (from, to) => (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5)) - Number(from.slice(5));
+
+/** A regra tem ocorrencia neste mes? Do mes inicial em diante, a cada "every_months" meses (nulo vale 1). */
+export const hits = (rule, month) => {
+    const diff = monthsBetween(rule.start_month, month);
+    return diff >= 0 && diff % Math.max(1, rule.every_months || 1) === 0;
+};
+
 export const dueDate = (month, day) => `${month}-${pad(Math.min(day, Number(lastDay(month).slice(8, 10))))}`;
 
 const RULE_SELECT = `select r.*, a.name acc_name, m.name pm_name, c.name cat_name, c.icon cat_icon, c.color cat_color
     from recurring_payments r join accounts a on a.id = r.account_id
     left join payment_methods m on m.id = r.payment_method_id left join categories c on c.id = r.category_id`;
 
-const OCCURRENCE_SELECT = `select o.*, r.name, r.type, r.variable_amount, r.account_id, r.payment_method_id, a.name acc_name,
+const OCCURRENCE_SELECT = `select o.*, r.name, r.type, r.variable_amount, r.auto_pay, r.account_id, r.payment_method_id, a.name acc_name,
     m.name pm_name, c.icon cat_icon, c.color cat_color, r.amount_cents rule_cents, r.active
     from recurring_occurrences o join recurring_payments r on r.id = o.recurring_id join accounts a on a.id = r.account_id
     left join payment_methods m on m.id = r.payment_method_id left join categories c on c.id = r.category_id`;
@@ -38,7 +47,7 @@ export class Recurring {
 
     ruleResponse(r) {
         return {
-            id: r.id, name: r.name, type: r.type, amount: fromCents(r.amount_cents), variableAmount: !!r.variable_amount,
+            id: r.id, name: r.name, type: r.type, amount: fromCents(r.amount_cents), variableAmount: !!r.variable_amount, autoPay: !!r.auto_pay && !r.variable_amount, everyMonths: Math.max(1, r.every_months || 1),
             dayOfMonth: r.day_of_month, accountId: r.account_id, accountName: r.acc_name,
             paymentMethodId: r.payment_method_id, paymentMethodName: r.pm_name ?? null,
             categoryId: r.category_id, categoryName: r.cat_name ?? null, categoryIcon: r.cat_icon ?? null, categoryColor: r.cat_color ?? null,
@@ -65,8 +74,8 @@ export class Recurring {
         return this.db.tx(() => {
             const f = this.validate(body);
             const {lastId} = this.db.run(`insert into recurring_payments (uuid, name, type, amount_cents, variable_amount, day_of_month, account_id,
-                payment_method_id, category_id, active, start_month, end_month, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [this.db.newId(), f.name, f.type, f.cents, f.variable, f.day, f.accountId, f.methodId, f.categoryId, f.active, f.start, f.end, this.db.now()]);
+                payment_method_id, category_id, active, start_month, end_month, auto_pay, every_months, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [this.db.newId(), f.name, f.type, f.cents, f.variable, f.day, f.accountId, f.methodId, f.categoryId, f.active, f.start, f.end, f.autoPay, f.every, this.db.now()]);
             this.sync();
             return this.ruleResponse(this.rule(lastId));
         });
@@ -77,8 +86,19 @@ export class Recurring {
             this.rule(id);
             const f = this.validate(body);
             this.db.run(`update recurring_payments set name = ?, type = ?, amount_cents = ?, variable_amount = ?, day_of_month = ?, account_id = ?,
-                payment_method_id = ?, category_id = ?, active = ?, start_month = ?, end_month = ?, updated_at = ? where id = ?`,
-                [f.name, f.type, f.cents, f.variable, f.day, f.accountId, f.methodId, f.categoryId, f.active, f.start, f.end, this.db.now(), id]);
+                payment_method_id = ?, category_id = ?, active = ?, start_month = ?, end_month = ?, auto_pay = ?, every_months = ?, updated_at = ? where id = ?`,
+                [f.name, f.type, f.cents, f.variable, f.day, f.accountId, f.methodId, f.categoryId, f.active, f.start, f.end, f.autoPay, f.every, this.db.now(), id]);
+            // Adiar o mes inicial tira todas as ocorrencias anteriores a ele; os lancamentos que elas criaram (por exemplo
+            // pagos sozinhos na criacao) vao para a lixeira e o valor sai do saldo.
+            for (const o of this.db.all('select expense_id from recurring_occurrences where recurring_id = ? and occurrence_month < ? and expense_id is not null', [id, f.start])) {
+                this.expenses.trash(o.expense_id);
+            }
+            this.db.run('delete from recurring_occurrences where recurring_id = ? and occurrence_month < ?', [id, f.start]);
+            // Um mes inicial ou intervalo novo tira tambem as pendentes que sairam do calendario da regra.
+            const row = {start_month: f.start, every_months: f.every};
+            for (const o of this.db.all("select id, occurrence_month from recurring_occurrences where recurring_id = ? and status = 'PENDING'", [id])) {
+                if (!hits(row, o.occurrence_month)) this.db.run('delete from recurring_occurrences where id = ?', [o.id]);
+            }
             // Um valor novo vale daqui para a frente: as pendentes seguem a regra, as pagas mantem o que foram.
             for (const o of this.db.all("select id, occurrence_month from recurring_occurrences where recurring_id = ? and status = 'PENDING'", [id])) {
                 this.db.run('update recurring_occurrences set amount_cents = ?, due_date = ?, updated_at = ? where id = ?',
@@ -130,7 +150,8 @@ export class Recurring {
         return {
             name, type, variable: variable ? 1 : 0, cents: variable ? null : toCents(amount), day, accountId: account.id,
             methodId: body.paymentMethodId ?? null, categoryId: body.categoryId ?? null,
-            active: body.active === false ? 0 : 1, start, end
+            active: body.active === false ? 0 : 1, start, end, autoPay: body.autoPay === true && !variable ? 1 : 0,
+            every: Math.min(120, Math.max(1, Math.trunc(Number(body.everyMonths)) || 1))
         };
     }
 
@@ -166,6 +187,28 @@ export class Recurring {
     }
 
     /**
+     * A ocorrencia de uma regra num mes, criada agora se ainda nao existe: deixa pagar (ou pular) adiantado um mes que
+     * ainda nao chegou, por exemplo no dia 26 um pagamento que vence no dia 1 do mes seguinte.
+     */
+    occurrenceFor(ruleId, month) {
+        if (!isYearMonth(month)) throw badRequest(`Mês inválido: ${month}`);
+        return this.db.tx(() => {
+            const rule = this.rule(ruleId);
+            if (!rule.active || month < rule.start_month || (rule.end_month && month > rule.end_month) || !hits(rule, month)) {
+                throw badRequest('Este pagamento não acontece neste mês.');
+            }
+            let row = this.db.get('select id from recurring_occurrences where recurring_id = ? and occurrence_month = ?', [rule.id, month]);
+            if (!row) {
+                this.db.run(`insert into recurring_occurrences (uuid, recurring_id, occurrence_month, due_date, status, amount_cents, updated_at)
+                             values (?, ?, ?, ?, 'PENDING', ?, ?)`,
+                    [this.db.newId(), rule.id, month, dueDate(month, rule.day_of_month), rule.variable_amount ? null : rule.amount_cents, this.db.now()]);
+                row = this.db.get('select id from recurring_occurrences where recurring_id = ? and occurrence_month = ?', [rule.id, month]);
+            }
+            return this.occurrenceResponse(this.occurrence(row.id));
+        });
+    }
+
+    /**
      * Cria as ocorrencias que faltam, do inicio de cada regra ate o mes atual, e, com o pagamento automatico ligado,
      * paga as que ja venceram. Pode ser chamada varias vezes (e depois de dias sem abrir o app).
      */
@@ -177,18 +220,18 @@ export class Recurring {
                 const last = rule.end_month && rule.end_month < now ? rule.end_month : now;
                 const existing = new Set(this.db.all('select occurrence_month m from recurring_occurrences where recurring_id = ?', [rule.id]).map(r => r.m));
                 for (let m = rule.start_month; m <= last; m = addMonths(m, 1)) {
-                    if (existing.has(m)) continue;
+                    if (existing.has(m) || !hits(rule, m)) continue;
                     this.db.run(`insert into recurring_occurrences (uuid, recurring_id, occurrence_month, due_date, status, amount_cents, updated_at)
                                  values (?, ?, ?, ?, 'PENDING', ?, ?)`,
                         [this.db.newId(), rule.id, m, dueDate(m, rule.day_of_month), rule.variable_amount ? null : rule.amount_cents, this.db.now()]);
                 }
             }
-            if (this.settings.autoPayRecurring()) {
+            {
                 const oldest = addMonths(now, -AUTO_PAY_LOOKBACK_MONTHS);
                 const due = this.db.all(`${OCCURRENCE_SELECT} where o.status = 'PENDING' and o.due_date <= ? order by o.due_date, o.id`, [today]);
                 for (const o of due) {
                     // pendente com data de pagamento = desfeita pela pessoa: fica atrasada ate ser paga na mao
-                    if (o.active && !o.variable_amount && o.occurrence_month >= oldest && o.paid_date == null) this.payRow(o, o.due_date, null, null, null);
+                    if (o.active && o.auto_pay && !o.variable_amount && o.occurrence_month >= oldest && o.paid_date == null) this.payRow(o, o.due_date, null, null, null);
                 }
             }
         });
@@ -244,7 +287,7 @@ export class Recurring {
             if (o.status !== 'PAID') throw conflict('Este pagamento ainda não foi feito.');
             // o vencimento segue a regra como ela esta agora (o dia pode ter mudado depois de este ser pago)
             const due = dueDate(o.occurrence_month, this.rule(o.recurring_id).day_of_month);
-            const paidAgain = this.settings.autoPayRecurring() && o.active && !o.variable_amount && due <= this.today();
+            const paidAgain = !!o.auto_pay && o.active && !o.variable_amount && due <= this.today();
             if (o.expense_id != null) this.expenses.trash(o.expense_id); // solta a ocorrencia (vira "pulada") e manda o lancamento para a lixeira
             this.db.run("update recurring_occurrences set status = 'PENDING', paid_date = ?, expense_id = null, due_date = ?, amount_cents = ?, updated_at = ? where id = ?",
                 [paidAgain ? this.today() : null, due, o.variable_amount ? null : o.rule_cents, this.db.now(), id]);
@@ -270,7 +313,7 @@ export class Recurring {
         for (const o of this.db.all(`${OCCURRENCE_SELECT} where o.status = 'PENDING' and o.due_date <= ? order by o.due_date, o.id`, [end])) {
             if (!o.active || (accountId != null && accountId !== o.account_id)) continue;
             items.push({kind: 'OCCURRENCE', id: o.id, date: o.due_date, name: o.name, type: o.type, cents: unknownOrRule(o),
-                accountName: o.acc_name, overdue: o.due_date < today});
+                accountName: o.acc_name, overdue: o.due_date < today, recurringId: o.recurring_id});
         }
         const current = today.slice(0, 7);
         for (const r of this.db.all(`${RULE_SELECT} where r.active = 1`)) {
@@ -279,9 +322,9 @@ export class Recurring {
             const existing = new Set(this.db.all('select occurrence_month m from recurring_occurrences where recurring_id = ?', [r.id]).map(x => x.m));
             for (let m = addMonths(current, 1); m <= lastMonth; m = addMonths(m, 1)) {
                 const due = dueDate(m, r.day_of_month);
-                if (m < r.start_month || due > end || existing.has(m)) continue;
+                if (!hits(r, m) || due > end || existing.has(m)) continue;
                 items.push({kind: 'OCCURRENCE', id: null, date: due, name: r.name, type: r.type, cents: r.variable_amount ? null : r.amount_cents,
-                    accountName: r.acc_name, overdue: false});
+                    accountName: r.acc_name, overdue: false, recurringId: r.id});
             }
         }
         return items;

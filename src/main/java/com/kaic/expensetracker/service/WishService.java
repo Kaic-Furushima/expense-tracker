@@ -162,6 +162,35 @@ public class WishService {
         return wishItems.save(item);
     }
 
+    /**
+     * Notes down as a goal a purchase that was entered straight as a transaction: the item goes to the wish list as
+     * already bought, linked to that transaction, with the price that was expected (optional) next to what it cost.
+     * For a purchase in installments the cost is the whole purchase and the link is its first installment.
+     */
+    @Transactional
+    public WishItem fromExpense(Long expenseId, Draft draft) {
+        Expense expense = expenseService.findById(expenseId).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Lançamento não encontrado: " + expenseId));
+        if (expense.getType() == TransactionType.INCOME || expense.isAdjustment()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Só uma despesa pode virar meta.");
+        }
+        List<Expense> group = expense.getInstallmentGroup() == null ? List.of(expense)
+                : expenseService.installmentsOf(expense.getInstallmentGroup());
+        Expense first = group.get(0);
+        if (group.stream().anyMatch(e -> wishItems.findByExpenseId(e.getId()).isPresent())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Este lançamento já está nas metas.");
+        }
+        String currency = accountService.currencyOf(first.getAccount());
+        String name = draft.name() == null || draft.name().isBlank() ? expense.getName() : draft.name();
+        WishItem item = new WishItem();
+        apply(item, new Draft(name, draft.estimatedPrice(), draft.notes(), draft.url(), draft.potId(), currency));
+        item.setStatus(WishStatus.BOUGHT);
+        item.setRealPrice(group.stream().map(Expense::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        item.setPurchaseDate(first.getDate());
+        item.setExpense(first);
+        return wishItems.save(item);
+    }
+
     private void apply(WishItem item, Draft d) {
         if (d.name() == null || d.name().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe o nome do produto.");
@@ -189,4 +218,4 @@ public class WishService {
         }
     }
 }
-
+

@@ -120,6 +120,35 @@ export class Wishes {
         });
     }
 
+    /**
+     * Anota como meta uma compra que foi lancada direto: o item entra na lista como ja comprado, ligado ao lancamento,
+     * com o preco esperado (opcional) ao lado do que custou. Compra parcelada: o custo e a compra toda e o link e a 1a parcela.
+     */
+    fromExpense(expenseId, body) {
+        return this.db.tx(() => {
+            const expense = this.db.get('select * from expenses where id = ? and deleted_at is null', [expenseId]);
+            if (!expense) throw notFound(`Lançamento não encontrado: ${expenseId}`);
+            if (expense.type === 'INCOME' || expense.adjustment) throw badRequest('Só uma despesa pode virar meta.');
+            const group = expense.installment_group == null ? [expense]
+                : this.db.all('select * from expenses where installment_group = ? and deleted_at is null order by installment_number', [expense.installment_group]);
+            const first = group[0];
+            const ids = group.map(e => e.id);
+            if (this.db.get(`select id from wish_items where expense_id in (${ids.map(() => '?').join(',')})`, ids)) {
+                throw conflict('Este lançamento já está nas metas.');
+            }
+            const account = this.catalog.account(first.account_id);
+            const f = this.validate({...body, name: body.name && String(body.name).trim() ? body.name : expense.name,
+                currency: account.currency ?? this.catalog.mainCurrency()});
+            const real = group.reduce((sum, e) => sum + e.amount_cents, 0);
+            const {lastId} = this.db.run(`insert into wish_items (uuid, name, estimated_cents, notes, url, status, pot_id, currency,
+                                              real_cents, purchase_date, expense_id, created_at, updated_at)
+                                          values (?, ?, ?, ?, ?, 'BOUGHT', ?, ?, ?, ?, ?, ?, ?)`,
+                [this.db.newId(), f.name, f.cents, f.notes, f.url, f.potId, f.currency, real, first.date, first.id,
+                    isoDate(this.db.clock()), this.db.now()]);
+            return this.response(this.row(lastId));
+        });
+    }
+
     validate(body, current = null) {
         const errors = {};
         const name = body.name == null ? '' : String(body.name).trim();

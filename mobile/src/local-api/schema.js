@@ -351,5 +351,18 @@ alter table pots add column currency text;
 alter table wish_items add column currency text;
 alter table budgets add column currency text;`;
 
-export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8];
+/**
+ * Pagamento automatico por pagamento recorrente (antes era uma opcao geral). Aceita nulo de proposito (aparelhos com versao
+ * antiga do sync mandam linhas sem o campo: nulo vale desligado). Quem ja usava a opcao geral ligada mantem o comportamento.
+ */
+const V9 = `
+alter table recurring_payments add column auto_pay integer default 0;
+update recurring_payments set auto_pay = 1
+    where exists (select 1 from app_settings where setting_key = 'autoPayRecurring' and setting_value = 'true');`;
+
+/** A cada quantos meses o pagamento recorrente se repete (nulo vale 1). Aceita nulo de proposito, como as outras colunas novas. */
+const V10 = `
+alter table recurring_payments add column every_months integer default 1;`;
+
+export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8, V9, V10];
 export const SCHEMA_VERSION = MIGRATIONS.length;

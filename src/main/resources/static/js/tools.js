@@ -169,7 +169,7 @@ async function renderBackupPage() {
             <strong>Pasta dos backups</strong>
             <span class="small muted">${folder.configured
                 ? `Cada backup (inclusive o automático) também é gravado em <strong>${esc(folder.name)}</strong>, fora do aplicativo.`
-                : 'Backups ficam no app e se perdem se ele for desinstalado. Escolha uma pasta do celular para guardar outra cópia.'}</span>
+                : 'Os backups se perdem se o app for desinstalado. Escolha uma pasta para guardar outra cópia.'}</span>
             ${folder.error ? `<span class="small" style="color:var(--warn)">Não foi possível gravar na pasta: ${esc(folder.error)}</span>` : ''}
             <div class="form-actions"><button type="button" class="btn" id="folder-pick">${folder.configured ? 'Trocar pasta…' : 'Escolher pasta…'}</button>
                 ${folder.configured ? '<button type="button" class="btn" id="folder-clear">Parar de usar</button>' : ''}</div>
@@ -237,7 +237,7 @@ function openRestoreSheet(source, label) {
             <input id="rs-new" maxlength="40" autocomplete="off" placeholder="Ex.: Recuperado"></div>
         <div id="rs-over" class="stack-tight">
             <p class="small" style="color:var(--warn);margin:0">Não dá para desfazer: o perfil será substituído pelo backup.</p>
-            ${syncOn ? '<p class="small" style="color:var(--warn);margin:0">Com o sync ligado, o backup também substitui nuvem e outros aparelhos; itens ausentes nele serão apagados.</p>' : ''}
+            ${syncOn ? '<p class="small" style="color:var(--warn);margin:0">Com o sync ligado, o backup também substitui a nuvem e os outros aparelhos.</p>' : ''}
             <label class="switch-row"><input type="checkbox" id="rs-backup" checked>
                 <span><strong>Fazer um backup deste perfil antes de sobrescrever</strong>${info(`Fica guardado em Backup e restauração, para você poder voltar.`)}</span></label>
         </div>
@@ -339,18 +339,18 @@ async function copySyncScript() {
 function syncTutorial(central, open) {
     const own = `<ol class="small tutorial">
         <li>Crie uma conta grátis e um projeto no supabase.com.</li>
-        <li>No Supabase, abra SQL Editor › New query, cole o script e clique Run para criar tabelas protegidas por usuário.
+        <li>No Supabase, abra SQL Editor › New query, cole o script e clique Run.
             <div><button type="button" class="btn small" data-copy-sql>Copiar o script</button></div></li>
-        <li>Desative “Confirm email” em Authentication › Sign In / Providers › Email para liberar o primeiro acesso.</li>
-        <li>Em Project Settings › API, copie Project URL e anon public key para os campos acima.</li>
+        <li>Desative “Confirm email” em Authentication › Sign In / Providers › Email.</li>
+        <li>Em Project Settings › API, copie Project URL e anon public key.</li>
         <li>Informe e-mail e senha, marque “Criar a conta agora” e defina a senha de sincronização.</li>
         <li>No outro aparelho, use a mesma URL, chave, e-mail e senhas; não marque “Criar a conta agora”.</li>
-        <li>Após criar a conta, desative “Allow new users to sign up” em Authentication › Sign In / Providers para impedir novos cadastros.</li>
+        <li>Depois de criar a conta, desative “Allow new users to sign up” (Authentication › Sign In / Providers).</li>
     </ol>
-    <p class="small muted">No plano grátis, projetos sem atividade por cerca de 7 dias são pausados. Os dados permanecem; reative em “Restore”. Enquanto isso, o sync fica sem conexão.</p>`;
+    <p class="small muted">No plano grátis, o projeto pausa após cerca de 7 dias sem uso. Reative em “Restore”.</p>`;
     const std = `<ol class="small tutorial">
         <li>No primeiro aparelho, escolha Servidor padrão, informe e-mail e senha e marque “Criar a conta agora”.</li>
-        <li>Defina uma senha de sincronização (8+ caracteres). Ela cifra os dados e não pode ser recuperada; guarde-a em segurança.</li>
+        <li>Defina uma senha de sincronização (8+ caracteres). Ela não pode ser recuperada.</li>
         <li>Toque em Conectar e sincronizar.</li>
         <li>No outro aparelho, escolha Servidor padrão, use o mesmo e-mail e senhas e não marque “Criar a conta agora”.</li>
         <li>Sincroniza ao abrir o app, após salvar e periodicamente.</li>
@@ -370,7 +370,7 @@ async function renderSyncPage() {
     if (!st.configured) {
         const central = !!st.central;
         $('#view').innerHTML = `<div class="stack">${head}
-            <p class="small muted">Sincronize os dados entre computador e celular. Eles são cifrados antes do envio; o app funciona sem sync.</p>
+            <p class="small muted">Mantém computador e celular iguais. Os dados são cifrados antes do envio.</p>
             <form class="card stack-tight" id="sync-form" autocomplete="off">
                 ${central ? `<div class="chips" role="radiogroup" aria-label="Servidor">
                     <button type="button" class="chip active" data-mode="central" role="radio" aria-checked="true">Servidor padrão</button>
@@ -390,7 +390,7 @@ async function renderSyncPage() {
                     <span><strong>Criar a conta agora</strong>${info(`Marque só no primeiro aparelho; nos outros, entre com a mesma conta.`)}</span></label>
                 <div class="field" style="margin:0"><label for="sy-secret">Senha de sincronização</label>
                     <input id="sy-secret" type="password" required minlength="8">
-                    <span class="small muted">Use a mesma senha de sincronização nos dois aparelhos. Sem ela, não é possível recuperar os dados da nuvem.</span></div>
+                    <span class="small muted">Use a mesma senha nos dois aparelhos. Sem ela, os dados da nuvem não voltam.</span></div>
                 <button class="btn primary block" type="submit">${ico('repeat')} Conectar e sincronizar</button>
             </form>
             ${syncTutorial(central, false)}
@@ -434,10 +434,10 @@ async function renderSyncPage() {
         </div>
         <div class="card stack-tight">
             <label class="switch-row"><input type="checkbox" id="sync-auto" ${st.autoSync ? 'checked' : ''}>
-                <span><strong>Sincronizar automaticamente</strong>${info(`Sincroniza ao abrir, salvar e periodicamente; offline, envia alterações quando a internet voltar.`)}</span></label>
+                <span><strong>Sincronizar automaticamente</strong>${info(`Sincroniza ao abrir, ao salvar e de tempos em tempos.`)}</span></label>
         </div>
         <details class="card"><summary><strong>Conectar outro aparelho</strong></summary>
-            <p class="small">${st.mode === 'central' ? 'No outro aparelho, abra Mais › Sincronização, escolha Servidor padrão e use a mesma conta e senhas. Não marque “Criar a conta agora”.' : `No outro aparelho, use o mesmo projeto Supabase (${esc(st.url)}), e-mail e senhas; não marque “Criar a conta agora”.`}</p>
+            <p class="small">${st.mode === 'central' ? 'No outro aparelho, escolha Servidor padrão e use a mesma conta e senhas, sem marcar “Criar a conta agora”.' : `No outro aparelho, use o mesmo projeto Supabase (${esc(st.url)}), e-mail e senhas; não marque “Criar a conta agora”.`}</p>
         </details>
         <button class="btn block" id="sync-off">Desconectar este aparelho</button>
         <p class="small muted center">Desconectar não apaga nenhum dado, nem deste aparelho nem da nuvem.</p>

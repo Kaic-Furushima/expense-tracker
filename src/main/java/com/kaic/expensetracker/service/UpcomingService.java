@@ -36,9 +36,16 @@ public class UpcomingService {
 
     public enum Kind { EXPENSE, OCCURRENCE, INVOICE }
 
-    /** One thing still to come. {@code amount} is null for a recurring payment of variable value. */
+    /**
+     * One thing still to come. {@code amount} is null for a recurring payment of variable value; {@code recurringId}
+     * is the rule of a recurring payment (null for the other kinds).
+     */
     public record Item(Kind kind, Long id, LocalDate date, String name, TransactionType type, BigDecimal amount,
-                       String accountName, boolean overdue) {
+                       String accountName, boolean overdue, Long recurringId) {
+        Item(Kind kind, Long id, LocalDate date, String name, TransactionType type, BigDecimal amount,
+             String accountName, boolean overdue) {
+            this(kind, id, date, name, type, amount, accountName, overdue, null);
+        }
     }
 
     public record Upcoming(LocalDate from, LocalDate to, BigDecimal startBalance, BigDecimal incoming,
@@ -110,7 +117,7 @@ public class UpcomingService {
             }
             all.add(new Item(Kind.OCCURRENCE, o.getId(), o.getDueDate(), p.getName(), p.getType(),
                     o.getAmount() != null ? o.getAmount() : p.isVariableAmount() ? null : p.getAmount(),
-                    p.getAccount().getName(), o.getDueDate().isBefore(today)));
+                    p.getAccount().getName(), o.getDueDate().isBefore(today), p.getId()));
         }
         YearMonth current = YearMonth.from(today);
         for (RecurringPayment p : payments.findByActiveTrue()) {
@@ -120,11 +127,11 @@ public class UpcomingService {
             YearMonth last = p.end() == null || p.end().isAfter(YearMonth.from(end)) ? YearMonth.from(end) : p.end();
             for (YearMonth m = current.plusMonths(1); !m.isAfter(last); m = m.plusMonths(1)) {
                 LocalDate due = RecurringService.dueDate(m, p.getDayOfMonth());
-                if (m.isBefore(p.start()) || due.isAfter(end) || occurrences.existsByRecurringAndMonth(p, m.toString())) {
+                if (!p.hits(m) || due.isAfter(end) || occurrences.existsByRecurringAndMonth(p, m.toString())) {
                     continue;
                 }
                 all.add(new Item(Kind.OCCURRENCE, null, due, p.getName(), p.getType(),
-                        p.isVariableAmount() ? null : p.getAmount(), p.getAccount().getName(), false));
+                        p.isVariableAmount() ? null : p.getAmount(), p.getAccount().getName(), false, p.getId()));
             }
         }
 

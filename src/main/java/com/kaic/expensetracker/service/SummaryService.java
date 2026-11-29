@@ -115,7 +115,7 @@ public class SummaryService {
                 boolean notEnded = r.getEndMonth() == null || r.getEndMonth().compareTo(key) >= 0;
                 Long ruleAccount = r.getAccount().getId();
                 boolean inScope = accountId == null ? view.equals(currencies.get(ruleAccount)) : accountId.equals(ruleAccount);
-                if (!started || !notEnded || r.isVariableAmount() || r.getAmount() == null || !inScope
+                if (!started || !notEnded || !r.hits(month) || r.isVariableAmount() || r.getAmount() == null || !inScope
                         || occurrenceRepository.existsByRecurringAndMonth(r, key)) {
                     continue;
                 }

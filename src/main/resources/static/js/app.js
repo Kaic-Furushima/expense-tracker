@@ -174,6 +174,12 @@ async function busy(work, label = 'Aguarde…') {
     }
 }
 
+/** A regra tem ocorrência neste mês? Do mês inicial em diante, a cada `everyMonths` meses. */
+function ruleHits(rule, ym) {
+    const diff = (Number(ym.slice(0, 4)) - Number(rule.startMonth.slice(0, 4))) * 12 + Number(ym.slice(5)) - Number(rule.startMonth.slice(5));
+    return diff >= 0 && diff % Math.max(1, rule.everyMonths || 1) === 0;
+}
+
 function monthLabel(ym) {
     const [y, m] = ym.split('-').map(Number);
     return cap(new Date(y, m - 1, 1).toLocaleDateString(LOCALE, {month: 'long', year: 'numeric'}).replace(' de ', ' '));
@@ -295,7 +301,7 @@ async function api(path, options = {}) {
 
 let toastTimer;
 /** Shows a message; with {@code undo} it also offers a "Desfazer" button for a few seconds. */
-function toast(message, undo) {
+function toast(message, undo, actionLabel) {
     const el = $('#toast');
     el.innerHTML = '';
     const text = document.createElement('span');
@@ -306,7 +312,7 @@ function toast(message, undo) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'toast-action';
-        button.textContent = 'Desfazer';
+        button.textContent = actionLabel || 'Desfazer';
         button.onclick = () => { el.classList.remove('show'); undo(); };
         el.appendChild(button);
     }
@@ -487,6 +493,97 @@ function consumeWidgetAction() {
 }
 window.consumeWidgetAction = consumeWidgetAction;
 
+/* ---------- Motion ---------- */
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let lastScreen = null, enterUntil = 0, enterTimer = null;
+/**
+ * Plays the entry animation on #view when another screen is shown (tab, page, month, account or currency). Redrawing the
+ * same screen after an edit does not animate, so working through a list does not keep moving it.
+ */
+function playEnter(screen) {
+    if (screen === lastScreen) return;
+    lastScreen = screen;
+    const view = $('#view');
+    view.classList.remove('view-enter');
+    void view.offsetWidth; // restarts the animation
+    view.classList.add('view-enter');
+    enterUntil = performance.now() + 500;
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => view.classList.remove('view-enter'), 1200);
+    staggerIn(view);
+}
+/** Cards, headings and rows come in one after another; content drawn a moment later (a loaded list) joins in. */
+function staggerIn(root) {
+    if (!root || performance.now() > enterUntil || reducedMotion()) return;
+    let i = 0;
+    $$('.card, .section-title, .day-head, .chart-stats, .list > *', root).forEach(el => {
+        if (el.parentElement.closest('.enter-item') || el.classList.contains('enter-item')) return;
+        el.classList.add('enter-item');
+        el.style.setProperty('--i', Math.min(i++, 10));
+    });
+}
+let shownBalance = null;
+/** Set by the "+" button so the sheet it opens turns the "+" into an "×". */
+let fabOpening = false;
+/** The big balance counts up to its value the first time, and from the old value to the new one when it changes. */
+function countUp(el, value, currency) {
+    const from = shownBalance && shownBalance.currency === currency ? shownBalance.value : 0;
+    shownBalance = {value, currency};
+    if (!el || from === value || reducedMotion()) return;
+    const start = performance.now(), duration = 600;
+    const step = now => {
+        if (!el.isConnected) return;
+        const t = Math.min(1, (now - start) / duration);
+        el.textContent = money(t < 1 ? from + (value - from) * (1 - Math.pow(1 - t, 3)) : value, currency);
+        if (t < 1) requestAnimationFrame(step);
+    };
+    el.textContent = money(from, currency);
+    requestAnimationFrame(step);
+    // a hidden page gets no animation frames: the right value must still end up on screen
+    setTimeout(() => { if (el.isConnected) el.textContent = money(value, currency); }, duration + 100);
+}
+/** Lets a sheet or dialog slide away: a copy of the layer fades out on its own while the real root is already empty. */
+function fadeOutLayer(root) {
+    const overlay = root.firstElementChild;
+    if (!overlay || reducedMotion()) return;
+    if (overlay.contains(document.activeElement)) document.activeElement.blur();
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.classList.add('closing');
+    document.body.appendChild(overlay);
+    setTimeout(() => overlay.remove(), 200);
+}
+const EASE_OUT = 'cubic-bezier(.2, .7, .3, 1)';
+/** Opens a block that was just drawn: it grows from nothing and its rows come in one after another. */
+function expandIn(el) {
+    if (!el || reducedMotion()) return;
+    const cs = getComputedStyle(el);
+    const end = {height: `${el.offsetHeight}px`, marginTop: cs.marginTop, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, opacity: 1};
+    const start = {height: '0px', marginTop: '0px', paddingTop: '0px', paddingBottom: '0px', opacity: 0};
+    el.style.overflow = 'hidden';
+    const anim = el.animate([start, end], {duration: 260, easing: EASE_OUT});
+    anim.onfinish = anim.oncancel = () => { el.style.overflow = ''; };
+    flashIn([...el.children], 60);
+}
+/** Closes a block: it shrinks to nothing, then `done` runs (usually a redraw without it). `done` runs once. */
+function collapseOut(el, done) {
+    let ran = false;
+    const finish = () => { if (!ran) { ran = true; done(); } };
+    if (!el || reducedMotion()) return finish();
+    const cs = getComputedStyle(el);
+    el.style.overflow = 'hidden';
+    el.animate([{height: `${el.offsetHeight}px`, marginTop: cs.marginTop, paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, opacity: 1},
+        {height: '0px', marginTop: '0px', paddingTop: '0px', paddingBottom: '0px', opacity: 0}],
+    {duration: 200, easing: 'ease-in', fill: 'forwards'}).onfinish = finish;
+    setTimeout(finish, 260); // a hidden page may not finish the animation
+}
+/** New content in a place that stays on screen (other numbers, another list): it fades and rises in. */
+function flashIn(els, delay = 0) {
+    if (reducedMotion()) return;
+    els.filter(Boolean).slice(0, 12).forEach((el, i) => el.animate(
+        [{opacity: 0, transform: 'translateY(6px)'}, {opacity: 1, transform: 'none'}],
+        {duration: 240, delay: delay + i * 30, easing: EASE_OUT, fill: 'backwards'}));
+}
+
 /* ---------- Views ---------- */
 function render() {
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
@@ -501,6 +598,7 @@ function render() {
     $('.month-switch').hidden = !monthScreen;
     $('#account-btn').hidden = !accountScreen;
     ({home: renderHome, transactions: renderTransactions, budgets: renderBudgets, goals: renderGoals, more: renderMore})[state.tab]();
+    playEnter([state.tab, state.sub, monthScreen ? state.month : '', state.accountFilter, state.currencyFilter].join('|'));
     syncBackLayers();
 }
 
@@ -519,7 +617,7 @@ function recurringDue() {
     if (state.month >= todayIso().slice(0, 7)) {
         const [y, m] = state.month.split('-').map(Number);
         const have = new Set(state.occurrences.map(o => o.recurringId));
-        (state.rules || []).filter(r => r.active && !have.has(r.id) && r.startMonth <= state.month && (!r.endMonth || r.endMonth >= state.month) && inScope(r.accountId))
+        (state.rules || []).filter(r => r.active && !have.has(r.id) && r.startMonth <= state.month && ruleHits(r, state.month) && (!r.endMonth || r.endMonth >= state.month) && inScope(r.accountId))
             .forEach(r => items.push({
                 id: null, projected: true, key: 'p' + r.id, recurringId: r.id, name: r.name, type: r.type, status: 'PENDING',
                 amount: r.variableAmount ? null : r.amount, variableAmount: r.variableAmount,
@@ -534,7 +632,7 @@ function recurringDue() {
 function occAsTx(o) {
     const rule = (state.rules || []).find(r => r.id === o.recurringId);
     return {
-        occKey: o.key, name: o.name, date: o.dueDate, type: o.type, status: 'PENDING', amount: o.amount ?? 0, amountUnknown: o.amount == null,
+        occKey: o.key, occId: o.id, recurringId: o.recurringId, projected: !!o.projected, name: o.name, date: o.dueDate, type: o.type, status: 'PENDING', amount: o.amount ?? 0, amountUnknown: o.amount == null,
         accountId: o.accountId, accountName: o.accountName, paymentMethodName: o.paymentMethodName,
         categoryId: rule?.categoryId ?? null, categoryName: rule?.categoryName ?? null, categoryIcon: o.categoryIcon, categoryColor: o.categoryColor, tags: []
     };
@@ -549,7 +647,7 @@ function txRow(t) {
     const parcel = t.installmentTotal ? `<span class="tag">${t.installmentNumber}/${t.installmentTotal}</span>` : '';
     const clip = state.attachCounts[t.id] ? `<span class="tag" title="Tem comprovante">${ico('paperclip')}</span>` : '';
     const tags = recurring + parcel + clip + (t.tags || []).map(x => `<span class="tag">#${esc(x)}</span>`).join('');
-    const picked = state.sel.on && state.sel.items.has(t.id);
+    const picked = state.sel.on && state.sel.items.has(selKey(t));
     return `<button class="row ${pending ? 'is-pending' : ''} ${picked ? 'picked' : ''}" ${t.occKey ? `data-occ="${esc(t.occKey)}"` : `data-id="${t.id}"`}>
         ${state.sel.on ? `<span class="sel-box ${picked ? 'on' : ''}">${picked ? ico('check') : ''}</span>` : ''}
         ${avatar(t.categoryIcon, t.categoryColor)}
@@ -567,6 +665,11 @@ function transferRow(t) {
         <span class="amount transfer">${money(t.amount, currencyOfAccount(t.fromAccountId))}${t.toAmount != null ? ` → ${money(t.toAmount, currencyOfAccount(t.toAccountId))}` : ''}</span>
     </button>`;
 }
+
+/** How an entry is kept in the selection: its id, or "occ:" and the key of a pending recurring payment. */
+const selKey = t => (t.occKey ? 'occ:' + t.occKey : t.id);
+/** A pending recurring payment of the month on screen, shaped like an entry. */
+const findOccTx = key => recurringDue().map(occAsTx).find(t => t.occKey === key);
 
 const findTx = id => state.transactions.find(t => String(t.id) === String(id))
     || state.pendingAll.find(t => String(t.id) === String(id))
@@ -668,7 +771,7 @@ function renderHome() {
             <div class="hero-row">
                 <div class="hero-pill"><div class="label">${ico('arrow-up')} Receitas</div><div class="v">${money(s.income)}</div></div>
                 <div class="hero-pill"><div class="label">${ico('arrow-down')} Despesas</div><div class="v">${money(s.expense)}</div></div>
-                <div class="hero-pill wide" title="Resultado do mês: receitas pagas menos despesas pagas, mais ajustes. Não inclui o saldo anterior das contas."><div class="label">Resultado do mês</div><div class="v">${Number(s.balance) > 0 ? '+ ' : Number(s.balance) < 0 ? '− ' : ''}${money(Math.abs(Number(s.balance)))}</div></div>
+                <div class="hero-pill wide" title="Receitas pagas menos despesas pagas no mês."><div class="label">Resultado do mês</div><div class="v">${Number(s.balance) > 0 ? '+ ' : Number(s.balance) < 0 ? '− ' : ''}${money(Math.abs(Number(s.balance)))}</div></div>
                 ${Number(s.adjustment) ? `<div class="hero-pill wide" title="Correção de saldo: a diferença entre o saldo do app e o saldo real, anotada à parte (não é receita nem despesa)"><div class="label">${ico('pencil')} Correções</div><div class="v">${Number(s.adjustment) > 0 ? '+ ' : '− '}${money(Math.abs(Number(s.adjustment)))}</div></div>` : ''}
             </div>
             ${forecast}
@@ -689,6 +792,7 @@ function renderHome() {
             <span class="m">${esc(shortMonth(t.month))}</span></div>`).join('')}</div>
             <div class="small muted" style="margin-top:8px"><span class="income">●</span> Receitas &nbsp; <span class="expense">●</span> Despesas</div></div>
     </div></div>`;
+    countUp($('.hero .balance'), total.value, total.currency);
     bindTxRows($('#view'));
     bindDueRows($('#view'));
     bindCategoryLinks($('#view'));
@@ -846,15 +950,23 @@ function renderTransactions() {
             <div class="grid2">${dateField('fl-from', f.from, 'Período: de', true)}${dateField('fl-to', f.to, 'até', true)}</div>
             <div class="field"><label for="fl-sort">Ordenar por</label><select id="fl-sort">${SORTS.map(([v, l]) =>
                 `<option value="${v}" ${v === f.sort ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-            <p class="small muted" id="range-note">${rangeActive() ? 'Com período definido, a lista ignora o mês selecionado e oculta transferências.' : 'Sem período, a lista mostra o mês escolhido no alto da tela.'}</p>
+            <p class="small muted" id="range-note">${rangeActive() ? 'Com período, a lista ignora o mês e oculta transferências.' : 'Sem período, a lista mostra o mês do topo.'}</p>
             <button class="btn block" id="clear-filters" ${count ? '' : 'hidden'}>Limpar filtros</button>
         </div>` : ''}
         <div id="tx-list"></div>
         ${state.sel.on ? '<div id="sel-bar" class="sel-bar"></div>' : ''}
     </div>`;
     $('#q').oninput = e => { f.q = e.target.value; soonRefresh(); };
-    $$('.chip[data-type]').forEach(c => c.onclick = () => { f.type = c.dataset.type; state.rangeTx = null; renderTransactions(); });
-    $('#more-filters').onclick = () => { f.open = !f.open; renderTransactions(); };
+    $$('.chip[data-type]').forEach(c => c.onclick = () => {
+        f.type = c.dataset.type; state.rangeTx = null; renderTransactions();
+        flashIn([...$$('#tx-list > *, #tx-list .list > *')]);
+    });
+    $('#more-filters').onclick = () => {
+        if (f.open) { collapseOut($('.filters'), () => { f.open = false; renderTransactions(); }); return; }
+        f.open = true;
+        renderTransactions();
+        expandIn($('.filters'));
+    };
     $('#all-months').onclick = () => { f.all = !f.all; state.rangeTx = null; renderTransactions(); };
     $('#select-mode').onclick = () => setSelecting(!state.sel.on);
     $('#report-btn').onclick = openReportSheet;
@@ -902,7 +1014,7 @@ function refreshFilterChrome() {
     const clear = $('#clear-filters');
     if (clear) clear.hidden = count === 0;
     const note = $('#range-note');
-    if (note) note.textContent = rangeActive() ? 'Com período ou busca em todos os meses, a lista ignora o mês selecionado e oculta transferências.' : 'Sem período, a lista mostra o mês escolhido no alto da tela.';
+    if (note) note.textContent = rangeActive() ? 'Com período ou busca, a lista ignora o mês e oculta transferências.' : 'Sem período, a lista mostra o mês do topo.';
 }
 
 /** Income, expenses and balance of the entries on screen (U5). Only paid entries count: pending ones and transfers do not. */
@@ -992,6 +1104,7 @@ async function paintTransactions() {
 
 /** Binds the rows and, on the period list, adds "Carregar mais" while the server has more rows for the filters. */
 function finishList(box) {
+    staggerIn(box);
     bindTxRows(box);
     if (!state.rangeMore || !rangeActive()) return;
     box.insertAdjacentHTML('beforeend', `<p class="small muted center">Mostrando ${state.rangeTx.length} lançamentos; os totais valem só para eles.</p>
@@ -1083,7 +1196,7 @@ function confirmDialog(message, {okLabel = 'Confirmar', danger = true, altLabel 
                 <button type="button" class="btn" id="confirm-no">Cancelar</button>
                 <button type="button" class="btn ${danger ? 'danger-fill' : 'primary'}" id="confirm-yes">${esc(okLabel)}</button>
             </div>`}</div></div>`;
-        const done = value => { layerClose('confirm'); root.innerHTML = ''; document.removeEventListener('keydown', onKey, true); resolve(value); };
+        const done = value => { layerClose('confirm'); fadeOutLayer(root); root.innerHTML = ''; document.removeEventListener('keydown', onKey, true); resolve(value); };
         const onKey = e => {
             if (e.key === 'Escape') { e.stopPropagation(); done(false); }
             if (e.key === 'Enter' && !altLabel) { e.preventDefault(); done(true); }
@@ -1108,12 +1221,16 @@ function openSheet(html) {
     const root = $('#sheet-root');
     root.innerHTML = `<div class="overlay"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
     sheetOpener = opener;
+    $('#fab').classList.toggle('open', fabOpening);
+    fabOpening = false;
     if (!layerHas('sheet')) layerOpen('sheet', closeSheet);
     $('.overlay', root).addEventListener('mousedown', e => { if (e.target.classList.contains('overlay')) closeSheet(); });
     return $('.sheet', root);
 }
 function closeSheet() {
     layerClose('sheet');
+    $('#fab').classList.remove('open');
+    fadeOutLayer($('#sheet-root'));
     $('#sheet-root').innerHTML = '';
     const opener = sheetOpener;
     sheetOpener = null;
@@ -1243,7 +1360,7 @@ function openTransactionSheet(item, prefill) {
             <div data-for="transfer"></div>
             ${dateField('f-date', date, 'Data')}
             <div data-for="repeat" hidden>
-                <label class="switch-row"><input type="checkbox" id="f-repeat"><span>Repetir todo mês${info('Pagamentos recorrentes se repetem todo mês. Gerencie em Mais → Pagamentos recorrentes. Com o desconto automático, são pagos no vencimento; sem ele, precisam de confirmação.')}</span></label>
+                <label class="switch-row"><input type="checkbox" id="f-repeat"><span>Repetir todo mês${info('Gerencie em Mais → Pagamentos recorrentes. Cada um pode ser descontado sozinho ou esperar sua confirmação.')}</span></label>
                 <div id="f-repeat-opts" hidden>
                     <div class="field"><label for="f-repeat-end">Termina em</label><select id="f-repeat-end"></select></div>
                     <span class="small muted" id="f-repeat-hint"></span>
@@ -1252,7 +1369,8 @@ function openTransactionSheet(item, prefill) {
             <div class="field" data-for="tx" data-once><label>Situação</label>
                 <div class="chips" id="f-status"><button type="button" class="chip" data-status="PAID" id="f-paid-chip">Pago</button><button type="button" class="chip" data-status="PENDING" id="f-pending-chip">A pagar</button></div></div>
             <div class="field" data-for="installments"><label for="f-inst">Parcelas</label>
-                <input id="f-inst" inputmode="numeric" maxlength="2" value="1" autocomplete="off">
+                <input id="f-inst" inputmode="numeric" maxlength="2" value="${!editing && prefill && prefill.installments > 1 ? prefill.installments : 1}" autocomplete="off">
+                <div class="chips" id="f-inst-basis" hidden><button type="button" class="chip active" data-basis="total">Valor total</button><button type="button" class="chip" data-basis="each">Valor de cada parcela</button></div>
                 <span class="small muted" id="f-inst-hint">À vista</span>
                 <div id="f-plan" class="plan" hidden>
                     <div class="chips" id="f-plan-mode"></div>
@@ -1269,6 +1387,10 @@ function openTransactionSheet(item, prefill) {
             ${editing ? `<p class="small muted audit">Adicionado em ${esc(dateTimeBr(item.createdAt))}${item.updatedAt && item.updatedAt.slice(0, 16) !== (item.createdAt || '').slice(0, 16) ? ` · alterado em ${esc(dateTimeBr(item.updatedAt))}` : ''}</p>` : ''}
             <div class="form-actions sub-actions" data-for="tx">
                 ${editing && !isTransfer ? `<button type="button" class="btn" id="f-dup">${ico('copy')} Duplicar</button>` : ''}
+                ${editing && !isTransfer && item.type === 'EXPENSE' && !item.adjustment
+                    ? ((state.wishes || []).some(w => w.expenseId === item.id)
+                        ? `<button type="button" class="btn" id="f-goal-see">${ico('gift')} Ver nas metas</button>`
+                        : `<button type="button" class="btn" id="f-goal">${ico('gift')} Anotar como meta</button>`) : ''}
                 <button type="button" class="btn" id="f-tpl">${ico('star')} Salvar como modelo</button>
             </div>
             <div class="form-actions">
@@ -1392,6 +1514,7 @@ function openTransactionSheet(item, prefill) {
        a cycle of days, "5th business day" / "last Saturday", or one by one) only fills the dates; every row stays editable. */
     let planMode = 'same';
     let plan = [];
+    let perInstallment = false; // false: the amount above is the purchase total, split; true: it is what each installment costs
     const planOpts = {days: '', rule: 'business', nth: 5, ordinal: 1, weekday: 6};
     const PLAN_MODES = [['same', 'Mesmo dia todo mês'], ['cycle', 'Ciclo de dias'], ['rule', 'Dia do mês'], ['manual', 'Uma por uma']];
     const isCard = () => (state.accounts.find(x => x.id === Number($('#f-account', sheet).value)) || {}).type === 'CREDIT_CARD';
@@ -1429,10 +1552,16 @@ function openTransactionSheet(item, prefill) {
         plan = next;
     };
     const planCents = text => (text && text.trim() ? Math.round(parseAmount(text) * 100) : null);
-    /** Cents each row gets: its own amount, or an equal share of what is left (the odd cents go to the first one). */
+    /** Cents each row gets: its own amount, or an equal share of what is left (the odd cents go to the first one).
+        With "Valor de cada parcela" a blank row costs the amount typed above and the total is the sum of the rows. */
     const planShares = () => {
-        const total = Math.round(parseAmount($('#f-amount', sheet).value) * 100) || 0;
+        const typed = Math.round(parseAmount($('#f-amount', sheet).value) * 100) || 0;
         const given = plan.map(p => planCents(p.amount));
+        if (perInstallment) {
+            const shares = given.map(g => (g != null ? g : typed));
+            return {total: shares.reduce((sum, v) => sum + v, 0), given, shares, blank: 0, each: typed};
+        }
+        const total = typed;
         const blank = given.filter(g => g == null).length;
         const rest = total - given.reduce((sum, g) => sum + (g || 0), 0);
         const each = blank ? Math.floor(rest / blank) : 0;
@@ -1447,9 +1576,13 @@ function openTransactionSheet(item, prefill) {
     const paintPlanHints = () => {
         const n = installments();
         const hint = $('#f-inst-hint', sheet), sum = $('#f-plan-sum', sheet);
+        $('#f-inst-basis', sheet).hidden = n < 2;
         if (n < 2) { hint.textContent = T('À vista'); return; }
-        const {total, shares, blank} = planShares();
-        hint.textContent = total > 0 ? T('{}× — o valor acima é o total da compra.').replace('{}', n) : T('Informe o valor acima: é o total da compra.');
+        const {total, shares, blank, each} = planShares();
+        hint.textContent = perInstallment
+            ? (each > 0 ? T('{}× de {} — total da compra: {}.').replace('{}', n).replace('{}', money(each / 100)).replace('{}', money(total / 100))
+                : T('Informe o valor acima: é o valor de cada parcela.'))
+            : (total > 0 ? T('{}× — o valor acima é o total da compra.').replace('{}', n) : T('Informe o valor acima: é o total da compra.'));
         $$('.plan-amount', sheet).forEach((input, i) => { input.placeholder = money((shares[i] || 0) / 100); });
         const planned = shares.reduce((s, v) => s + v, 0);
         sum.textContent = T('Soma das parcelas: {} · Compra: {}').replace('{}', money(planned / 100)).replace('{}', money(total / 100));
@@ -1486,7 +1619,7 @@ function openTransactionSheet(item, prefill) {
         if (planMode === 'cycle') {
             box.innerHTML = `<div class="field"><label for="f-cycle">Dias do vencimento, em ciclo</label>
                 <input id="f-cycle" inputmode="numeric" maxlength="40" placeholder="Ex.: 2, 3" autocomplete="off" value="${esc(planOpts.days)}">
-                <span class="small muted">As parcelas seguem os dias da lista e reiniciam pelo primeiro (2, 3, 2, 3…).</span></div>`;
+                <span class="small muted">Os dias da lista se repetem em ciclo (2, 3, 2, 3…).</span></div>`;
             $('#f-cycle', sheet).oninput = e => { planOpts.days = e.target.value; rebuildPlan(); paintPlanRows(); };
         } else if (planMode === 'rule') {
             const weekdays = Array.from({length: 7}, (_, d) => new Date(2024, 0, 7 + d).toLocaleDateString(LOCALE, {weekday: 'long'}));
@@ -1524,6 +1657,11 @@ function openTransactionSheet(item, prefill) {
     };
     const paintInstallments = paintPlanHints;
     $('#f-inst', sheet).oninput = refreshPlan;
+    $$('#f-inst-basis [data-basis]', sheet).forEach(b => b.onclick = () => {
+        perInstallment = b.dataset.basis === 'each';
+        $$('#f-inst-basis [data-basis]', sheet).forEach(x => x.classList.toggle('active', x === b));
+        paintPlanHints();
+    });
     $('#f-date', sheet).addEventListener('input', () => { if (installments() > 1) refreshPlan(); });
     $('#f-account', sheet).addEventListener('change', () => { if (installments() > 1) refreshPlan(); });
     bindAmountInput($('#f-amount', sheet));
@@ -1536,6 +1674,7 @@ function openTransactionSheet(item, prefill) {
     autoStatus();
     paintStatus();
     paintCats();
+    if (installments() > 1) refreshPlan();
     if (!editing) setTimeout(() => $('#f-amount', sheet).focus(), 60);
 
     /** Fills the form from an earlier transaction, a copy or a template. */
@@ -1573,6 +1712,10 @@ function openTransactionSheet(item, prefill) {
         });
         nameInput.addEventListener('blur', () => setTimeout(() => { suggestBox.hidden = true; }, 250));
     }
+    const goal = $('#f-goal', sheet);
+    if (goal) goal.onclick = () => { closeSheet(); openGoalFromExpenseSheet(item); };
+    const goalSee = $('#f-goal-see', sheet);
+    if (goalSee) goalSee.onclick = () => { closeSheet(); showBoughtGoals(); };
     const dup = $('#f-dup', sheet);
     if (dup) dup.onclick = () => { closeSheet(); openTransactionSheet(null, item); };
     $('#f-tpl', sheet).onclick = () => {
@@ -1651,8 +1794,14 @@ function openTransactionSheet(item, prefill) {
                 slots.push({date: when, status: plan[i].status, amount: cents == null ? null : cents / 100});
             }
             const {total, blank, shares} = planShares();
-            if (!blank && shares.reduce((s, v) => s + v, 0) !== total) return toast(T('A soma das parcelas é diferente do total da compra.'));
-            if (blank && shares.some(v => v <= 0)) return toast(T('O valor é pequeno demais para tantas parcelas.'));
+            if (perInstallment) {
+                // every installment gets its amount spelled out; the purchase total is their sum
+                slots.forEach((slot, i) => { slot.amount = shares[i] / 100; });
+                body.amount = total / 100;
+            } else {
+                if (!blank && shares.reduce((s, v) => s + v, 0) !== total) return toast(T('A soma das parcelas é diferente do total da compra.'));
+                if (blank && shares.some(v => v <= 0)) return toast(T('O valor é pequeno demais para tantas parcelas.'));
+            }
             body.installmentPlan = slots;
         }
         safeStorage.set('lastAccount', String(body.accountId));
@@ -1770,7 +1919,7 @@ $$('.nav-item').forEach(b => b.onclick = () => {
 $('#prev-month').onclick = () => { state.month = shiftMonth(state.month, -1); loadAll({keepScroll: false}); };
 $('#next-month').onclick = () => { state.month = shiftMonth(state.month, 1); loadAll({keepScroll: false}); };
 $('#month-label').onclick = () => { state.month = todayIso().slice(0, 7); loadAll({keepScroll: false}); };
-$('#fab').onclick = () => openTransactionSheet(null);
+$('#fab').onclick = () => { fabOpening = true; openTransactionSheet(null); fabOpening = false; };
 $('#theme-btn').onclick = () => {
     applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
     if (state.summary) render(); // the chart colours depend on the theme

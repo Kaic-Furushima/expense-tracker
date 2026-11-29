@@ -80,10 +80,36 @@ function pickAttachment() {
 
 /* ---------- Selection and batch actions ---------- */
 function toggleSelect(tx) {
-    const items = state.sel.items;
-    if (items.has(tx.id)) items.delete(tx.id); else items.set(tx.id, tx);
+    const items = state.sel.items, key = selKey(tx);
+    if (items.has(key)) items.delete(key); else items.set(key, tx);
     paintTransactions();
     paintSelBar();
+}
+
+/** The selected entries that are saved transactions (the batch actions only work on these). */
+const selectedTx = () => [...state.sel.items.values()].filter(t => !t.occKey);
+/** The selected pending recurring payments. */
+const selectedOcc = () => [...state.sel.items.values()].filter(t => t.occKey);
+
+/** The sum of the selection, per currency: incomes add, expenses subtract. Recurring payments of variable value are left out. */
+function selectionSum() {
+    const byCurrency = new Map();
+    let unknown = 0;
+    state.sel.items.forEach(t => {
+        if (t.amountUnknown) { unknown++; return; }
+        const cur = currencyOfAccount(t.accountId);
+        const s = byCurrency.get(cur) || {income: 0, expense: 0};
+        if (t.type === 'INCOME') s.income += Number(t.amount); else s.expense += Number(t.amount);
+        byCurrency.set(cur, s);
+    });
+    const parts = [...byCurrency].map(([cur, s]) => {
+        const net = s.income - s.expense;
+        const total = `<strong class="${net < 0 ? 'expense' : net > 0 ? 'income' : ''}">${net < 0 ? '− ' : net > 0 ? '+ ' : ''}${money(Math.abs(net), cur)}</strong>`;
+        const detail = s.income && s.expense ? ` <span class="small muted">(+ ${money(s.income, cur)} · − ${money(s.expense, cur)})</span>` : '';
+        return total + detail;
+    });
+    return `<span class="sel-sum"><span class="small muted">Soma:</span> ${parts.length ? parts.join(' <span class="muted">·</span> ') : money(0)}${unknown
+        ? ` <span class="small muted">· ${unknown} de valor variável fora da conta</span>` : ''}</span>`;
 }
 
 function setSelecting(on) {
@@ -94,41 +120,58 @@ function setSelecting(on) {
 
 /** The transactions currently listed (after search and filters), which "select all" refers to. */
 function visibleTransactions() {
-    return $$('#tx-list .row[data-id]').map(r => findTx(r.dataset.id)).filter(Boolean);
+    return $$('#tx-list .row[data-id], #tx-list .row[data-occ]')
+        .map(r => (r.dataset.occ ? findOccTx(r.dataset.occ) : findTx(r.dataset.id))).filter(Boolean);
 }
 
 function paintSelBar() {
     const bar = $('#sel-bar');
     if (!bar) return;
-    const n = state.sel.items.size;
+    const n = state.sel.items.size, saved = selectedTx().length;
+    const payable = saved || selectedOcc().some(t => !t.amountUnknown);
     bar.innerHTML = `<span class="sel-count">${n === 1 ? '1 selecionado' : n + ' selecionados'}</span>
+        ${n ? selectionSum() : ''}
         <button class="chip" id="sel-all">Todos da lista</button>
         <button class="chip" data-batch="chart" ${n ? '' : 'disabled'}>${ico('trending')} Gráfico</button>
-        <button class="chip" data-batch="category" ${n ? '' : 'disabled'}>Categoria</button>
-        <button class="chip" data-batch="account" ${n ? '' : 'disabled'}>Conta</button>
-        <button class="chip" data-batch="tag" ${n ? '' : 'disabled'}>Tag</button>
-        <button class="chip" data-batch="paid" ${n ? '' : 'disabled'}>Marcar como pago</button>
-        <button class="chip danger" data-batch="delete" ${n ? '' : 'disabled'}>${ico('trash')} Excluir</button>
+        <button class="chip" data-batch="category" ${saved ? '' : 'disabled'}>Categoria</button>
+        <button class="chip" data-batch="account" ${saved ? '' : 'disabled'}>Conta</button>
+        <button class="chip" data-batch="tag" ${saved ? '' : 'disabled'}>Tag</button>
+        <button class="chip" data-batch="paid" ${payable ? '' : 'disabled'}>Marcar como pago</button>
+        <button class="chip danger" data-batch="delete" ${saved ? '' : 'disabled'}>${ico('trash')} Excluir</button>
         <button class="chip" id="sel-cancel">Sair da seleção</button>`;
-    $('#sel-all', bar).onclick = () => { visibleTransactions().forEach(t => state.sel.items.set(t.id, t)); paintTransactions(); paintSelBar(); };
+    $('#sel-all', bar).onclick = () => { visibleTransactions().forEach(t => state.sel.items.set(selKey(t), t)); paintTransactions(); paintSelBar(); };
     $('#sel-cancel', bar).onclick = () => setSelecting(false);
     $$('[data-batch]', bar).forEach(b => b.onclick = () => runBatch(b.dataset.batch));
 }
 
 function batchAction(body, success) {
-    const ids = [...state.sel.items.keys()];
+    const ids = selectedTx().map(t => t.id);
     return run(async () => { await api('/expenses/batch', {method: 'POST', body: {ids, ...body}}); state.sel.on = false; state.sel.items.clear(); }, success);
 }
 
 function runBatch(kind) {
-    const n = state.sel.items.size;
-    if (!n) return;
-    const ids = [...state.sel.items.keys()];
-    if (kind === 'chart') return openChartSheet([...state.sel.items.values()]);
+    if (!state.sel.items.size) return;
+    if (kind === 'chart') return openChartSheet([...state.sel.items.values()].filter(t => !t.amountUnknown));
+    const ids = selectedTx().map(t => t.id), n = ids.length;
+    const skippedOcc = selectedOcc().length;
     if (kind === 'paid') {
-        return confirmDialog(`Marcar como pagos os lançamentos “a pagar” dos ${n} selecionados? A data vira hoje.`, {okLabel: 'Marcar como pago', danger: false})
-            .then(ok => ok && batchAction({action: 'MARK_PAID'}, 'Lançamentos marcados como pagos'));
+        // recurring payments with a value are paid today (one of a month still to come is created first); variable ones are left alone
+        const occ = selectedOcc().filter(t => !t.amountUnknown);
+        const left = skippedOcc - occ.length;
+        const total = n + occ.length;
+        return confirmDialog(`Marcar como pagos os lançamentos “a pagar” dos ${total} selecionados? A data vira hoje.${left
+            ? ` ${left === 1 ? '1 recorrente fica' : left + ' recorrentes ficam'} de fora (valor variável).` : ''}`, {okLabel: 'Marcar como pago', danger: false})
+            .then(ok => ok && run(async () => {
+                if (ids.length) await api('/expenses/batch', {method: 'POST', body: {ids, action: 'MARK_PAID'}});
+                for (const t of occ) {
+                    const id = t.occId ?? (await api(`/recurring/${t.recurringId}/occurrences?month=${t.date.slice(0, 7)}`, {method: 'POST'})).id;
+                    await api(`/recurring/occurrences/${id}/pay`, {method: 'POST', body: {date: todayIso()}});
+                }
+                state.sel.on = false; state.sel.items.clear();
+            }, 'Lançamentos marcados como pagos'));
     }
+    if (!n) return;
+    if (skippedOcc) toast(`${skippedOcc === 1 ? '1 recorrente fica' : skippedOcc + ' recorrentes ficam'} de fora: edite pela recorrência.`);
     if (kind === 'delete') {
         return confirmDialog(`Mover ${n === 1 ? '1 lançamento' : n + ' lançamentos'} para a lixeira?`, {okLabel: 'Mover para a lixeira'}).then(ok => {
             if (!ok) return;
@@ -358,7 +401,8 @@ function upcomingDates() {
     return {from: today, to: plus(0, 1)};
 }
 
-async function loadUpcoming() {
+/** With `flash`, the new totals (and the open list) fade in, so a change of period is seen. */
+async function loadUpcoming({flash = false} = {}) {
     const {from, to} = upcomingDates();
     const params = new URLSearchParams({from, to});
     if (state.accountFilter) params.set('accountId', state.accountFilter);
@@ -366,6 +410,7 @@ async function loadUpcoming() {
     try { state.upcoming = await api(`/api/upcoming?${params}`); state.upcomingError = null; }
     catch (e) { state.upcoming = null; state.upcomingError = e.message; }
     paintUpcoming();
+    if (flash) flashIn([...$$('#upcoming-box .up-grid > *, #upcoming-box .up-list > *')]);
 }
 
 function paintUpcoming() {
@@ -379,13 +424,13 @@ function paintUpcoming() {
         ${state.upcomingError ? `<div class="small expense" style="margin-top:8px">${esc(state.upcomingError)}</div>` : !u ? '<div class="skeleton" style="height:70px;margin-top:10px"></div>' : `
         <div class="small muted" style="margin-top:8px">${isoToBr(u.from)} a ${isoToBr(u.to)}${state.accountFilter ? '' : ' · todas as contas (sem cartões e dinheiro guardado)'}</div>
         <div class="up-grid">
-            <div><span class="small muted">Vai entrar</span><strong class="income">+ ${money(u.incoming, u.currency)}</strong></div>
-            <div><span class="small muted">Vai sair</span><strong class="expense">− ${money(u.outgoing, u.currency)}</strong></div>
-            <div><span class="small muted">Vai ficar</span><strong class="${Number(u.endBalance) < 0 ? 'expense' : ''}">${money(u.endBalance, u.currency)}</strong></div>
+            <div><strong class="income">+ ${money(u.incoming, u.currency)}</strong></div>
+            <div><strong class="expense">− ${money(u.outgoing, u.currency)}</strong></div>
+            <div><strong class="${Number(u.endBalance) < 0 ? 'expense' : ''}">${money(u.endBalance, u.currency)}</strong></div>
         </div>
-        <div class="small muted">${Number(u.startBalance) === 0 && !u.items.length ? '' : `Saldo ${isoToBr(u.from) === isoToBr(todayIso()) ? 'hoje' : 'no início do período'}: ${money(u.startBalance, u.currency)}`}${u.unknownAmounts ? ` · ${u.unknownAmounts} pagamento${u.unknownAmounts === 1 ? '' : 's'} de valor variável não ${u.unknownAmounts === 1 ? 'entrou' : 'entraram'} na conta` : ''}</div>
-        ${u.items.length ? `<button class="btn block" id="up-toggle" style="margin-top:10px">${open ? 'Esconder' : 'Ver'} ${u.items.length === 1 ? '1 item' : u.items.length + ' itens'}</button>` : '<div class="small muted" style="margin-top:8px">Nada a pagar ou receber neste período.</div>'}
-        ${open ? `<div class="list" style="margin-top:10px">${u.items.map((it, i) => `<button class="row ${it.kind === 'OCCURRENCE' ? 'static' : ''}" data-up="${i}">
+        <div class="small muted">${u.unknownAmounts ? `${u.unknownAmounts} pagamento${u.unknownAmounts === 1 ? '' : 's'} de valor variável não ${u.unknownAmounts === 1 ? 'entrou' : 'entraram'} na conta` : ''}</div>
+        ${u.items.length ? `<button class="btn block" id="up-toggle" style="margin-top:10px">${open ? 'Esconder' : 'Ver'} ${u.items.length === 1 ? '1 item' : u.items.length + ' itens'}</button>` : ""}
+        ${open ? `<div class="list up-list" style="margin-top:10px">${u.items.map((it, i) => `<button class="row" data-up="${i}">
             <span class="avatar" style="background:var(--surface-2)">${ico(it.kind === 'INVOICE' ? 'credit-card' : it.kind === 'OCCURRENCE' ? 'repeat' : 'receipt')}</span>
             <span class="grow"><span class="title">${esc(it.name)}</span><span class="small ${it.overdue ? 'expense' : 'muted'}">${it.overdue ? 'Venceu em ' : ''}${isoToBr(it.date)} · ${esc(it.accountName)}</span></span>
             <span class="amount ${it.type === 'INCOME' ? 'income' : 'expense'}">${it.amount == null ? 'a informar' : (it.type === 'INCOME' ? '+ ' : '− ') + money(it.amount, u.currency)}</span></button>`).join('')}</div>` : ''}`}
@@ -393,7 +438,7 @@ function paintUpcoming() {
     $$('[data-range]', box).forEach(b => b.onclick = () => {
         state.upcomingRange.mode = b.dataset.range;
         safeStorage.set('upcomingMode', b.dataset.range);
-        if (b.dataset.range === 'custom') { state.upcoming = null; paintUpcoming(); } else loadUpcoming();
+        if (b.dataset.range === 'custom') { state.upcoming = null; paintUpcoming(); } else loadUpcoming({flash: true});
     });
     if (r.mode === 'custom') {
         const readFrom = bindDate(box, 'up-from'), readTo = bindDate(box, 'up-to');
@@ -411,12 +456,36 @@ function paintUpcoming() {
         if (r.from && r.to && !u) loadUpcoming();
     }
     const toggle = $('#up-toggle', box);
-    if (toggle) toggle.onclick = () => { state.upcomingOpen = !state.upcomingOpen; paintUpcoming(); };
+    if (toggle) toggle.onclick = () => {
+        if (state.upcomingOpen) { collapseOut($('.up-list', box), () => { state.upcomingOpen = false; paintUpcoming(); }); return; }
+        state.upcomingOpen = true;
+        paintUpcoming();
+        expandIn($('.up-list', box));
+    };
     $$('[data-up]', box).forEach(b => b.onclick = () => {
         const it = u.items[Number(b.dataset.up)];
         if (it.kind === 'EXPENSE') { const tx = findTx(it.id); if (tx) openTransactionSheet(tx); }
         else if (it.kind === 'INVOICE') { const acc = accountById(it.id); if (acc) openInvoices(acc); }
+        else if (it.kind === 'OCCURRENCE') openUpcomingOccurrence(it);
     });
+}
+
+/**
+ * A recurring payment of "Por vir" opens the sheet to pay it (or skip it); one of a month still to come is created
+ * first, so it can be paid ahead of time.
+ */
+async function openUpcomingOccurrence(it) {
+    const rule = (state.rules || []).find(r => r.id === it.recurringId);
+    if (it.id == null) {
+        if (it.recurringId != null) openFutureOccurrence(it.recurringId, it.date.slice(0, 7));
+        else if (rule) openRecurringSheet(rule);
+        return;
+    }
+    try {
+        const month = it.date.slice(0, 7);
+        const o = (await api(`/recurring/occurrences?month=${month}`)).find(x => x.id === it.id);
+        if (o) openOccurrenceSheet(o); else if (rule) openRecurringSheet(rule);
+    } catch (e) { toast(e.message); }
 }
 
 /* ---------- Reminders ---------- */
