@@ -343,6 +343,7 @@ const state = {
     upcoming: null,
     upcomingError: null,
     upcomingOpen: false,
+    futureOpen: false,
     upcomingRange: {mode: safeStorage.get('upcomingMode') || '1m', from: '', to: ''},
     reminders: [],
     accounts: [],
@@ -1091,15 +1092,44 @@ async function paintTransactions() {
     }
     const asc = f.sort === 'date,asc';
     items.sort((a, b) => asc ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date));
+    // what has not happened yet goes into its own closed block, so it does not push what already happened off the screen.
+    // A search or the pending filter asks for these entries, so there they stay in the list.
+    const today = todayIso();
+    const isFuture = it => it.tx ? it.tx.status === 'PENDING' && it.date >= today : it.date > today;
+    const future = !q && type !== 'PENDING' ? items.filter(isFuture) : [];
     const groups = new Map();
-    items.forEach(it => groups.set(it.date, [...(groups.get(it.date) || []), it]));
-    box.innerHTML = totalsStrip(items) + [...groups].map(([date, list]) => {
+    items.filter(it => !future.includes(it)).forEach(it => groups.set(it.date, [...(groups.get(it.date) || []), it]));
+    const days = [...groups].map(([date, list]) => {
         // the day total only counts what was paid; transfers just move money between accounts
         const net = list.reduce((a, it) => it.tx && it.tx.status !== 'PENDING' && currencyOfAccount(it.tx.accountId) === viewCurrency() ? a + (it.tx.type === 'INCOME' ? 1 : -1) * Number(it.tx.amount) : a, 0);
         return `<div class="day-head"><span>${esc(dayLabel(date))}</span><span>${money(net)}</span></div>
                 <div class="list">${list.map(it => it.tx ? txRow(it.tx) : transferRow(it.transfer)).join('')}</div>`;
     }).join('');
+    // the block keeps the order of the list: on top with the newest first, at the end with the oldest first
+    box.innerHTML = totalsStrip(items) + (asc ? days + futureBlock(future) : futureBlock(future) + days);
     finishList(box);
+    const toggle = $('#future-toggle', box);
+    if (toggle) toggle.onclick = async () => {
+        state.futureOpen = !state.futureOpen;
+        await paintTransactions();
+        flashIn([...$$('.future .day-head, .future .list > *', box)]);
+    };
+}
+
+/**
+ * The entries still to be paid or received, in the order of the list, behind a bar that starts closed.
+ * While selecting it is always open, so nothing selected stays out of sight.
+ */
+function futureBlock(future) {
+    if (!future.length) return '';
+    const open = state.futureOpen || state.sel.on;
+    const groups = new Map();
+    if (open) future.forEach(it => groups.set(it.date, [...(groups.get(it.date) || []), it]));
+    const body = [...groups].map(([date, list]) => `<div class="day-head"><span>${esc(dayLabel(date))}</span></div>
+        <div class="list">${list.map(it => it.tx ? txRow(it.tx) : transferRow(it.transfer)).join('')}</div>`).join('');
+    return `<section class="future ${open ? 'open' : ''}">
+        <button class="future-toggle" id="future-toggle" aria-expanded="${open}" ${state.sel.on ? 'disabled' : ''}>
+            <strong>Próximos lançamentos</strong><span class="tag">${future.length}</span>${ico('chevron-right')}</button>${body}</section>`;
 }
 
 /** Binds the rows and, on the period list, adds "Carregar mais" while the server has more rows for the filters. */

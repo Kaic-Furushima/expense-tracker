@@ -360,6 +360,13 @@ select { appearance: auto; }
 .tag.recur { display: inline-flex; align-items: center; gap: 3px; background: var(--primary-soft); color: var(--primary); }
 .tag.wait { background: var(--warn); color: #000; }
 .row.is-pending .title { font-style: italic; }
+.future { margin-top: 12px; }
+.future-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 14px; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); font-size: .9rem; text-align: left; }
+.future-toggle svg { margin-left: auto; color: var(--muted); transform: rotate(90deg); }
+.future.open .future-toggle svg { transform: rotate(-90deg); }
+.future.open { padding: 4px 8px 8px; border: 1px dashed var(--primary); border-radius: calc(var(--radius) + 6px); }
+.future.open .future-toggle { padding: 10px 6px 4px; background: none; box-shadow: none; }
+.future .day-head { margin-top: 10px; }
 .hero-note.forecast { opacity: .95; }
 .hero-note.forecast + .hero-note.forecast { margin-top: 4px; }
 .hero-note.forecast span { opacity: .8; }

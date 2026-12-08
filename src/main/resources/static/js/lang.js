@@ -1027,6 +1027,7 @@ const I18N_ENTRIES = [
     ['O valor esperado deve ser maior que zero.', 'The expected amount must be greater than zero.', 'El importe esperado debe ser mayor que cero.'],
     ['Anotado em Metas', 'Saved to Goals', 'Anotado en Metas'],
     ['Ver', 'See', 'Ver'],
+    ['Próximos lançamentos', 'Upcoming transactions', 'Próximos movimientos'],
     ['Só uma despesa pode virar meta.', 'Only an expense can become a goal.', 'Solo un gasto puede convertirse en meta.'],
     ['Este lançamento já está nas metas.', 'This transaction is already in goals.', 'Este movimiento ya está en metas.'],
 ];
