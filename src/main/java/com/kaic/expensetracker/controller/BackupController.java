@@ -3,7 +3,6 @@ package com.kaic.expensetracker.controller;
 import com.kaic.expensetracker.profile.ProfileContext;
 import com.kaic.expensetracker.profile.ProfileService;
 import com.kaic.expensetracker.service.BackupService;
-import com.kaic.expensetracker.sync.SyncService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -29,12 +28,10 @@ public class BackupController {
 
     private final BackupService service;
     private final ProfileService profiles;
-    private final SyncService sync;
 
-    public BackupController(BackupService service, ProfileService profiles, SyncService sync) {
+    public BackupController(BackupService service, ProfileService profiles) {
         this.service = service;
         this.profiles = profiles;
-        this.sync = sync;
     }
 
     @GetMapping
@@ -95,23 +92,14 @@ public class BackupController {
             }
             throw e;
         }
-        String syncError = null;
-        if (!isNew && sync.connected()) { // the restored profile becomes the truth in the cloud, and so on the other devices
-            try {
-                sync.forceOverwrite(target);
-            } catch (RuntimeException e) {
-                syncError = e.getMessage();
-            }
-        }
-        return new RestoreResult(target, isNew, syncError);
+        return new RestoreResult(target, isNew);
     }
 
     public record RestoreRequest(String content, String profileId, String newProfileName, Boolean backupFirst) {
         static final RestoreRequest NONE = new RestoreRequest(null, null, null, null);
     }
 
-    /** {@code syncError}: the restore worked but the cloud could not be updated now (it will be on the next sync). */
-    public record RestoreResult(String profileId, boolean created, String syncError) {
+    public record RestoreResult(String profileId, boolean created) {
     }
 
     public record BackupResponse(String name, long sizeBytes, Instant createdAt) {

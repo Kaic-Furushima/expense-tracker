@@ -146,7 +146,7 @@ export class Recurring {
 
         const account = body.accountId == null ? this.catalog.defaultAccount() : this.catalog.account(body.accountId);
         if (body.paymentMethodId != null) this.catalog.method(body.paymentMethodId);
-        if (body.categoryId != null) this.catalog.category(body.categoryId);
+        this.catalog.requireKind(body.categoryId ?? null, type);
         return {
             name, type, variable: variable ? 1 : 0, cents: variable ? null : toCents(amount), day, accountId: account.id,
             methodId: body.paymentMethodId ?? null, categoryId: body.categoryId ?? null,

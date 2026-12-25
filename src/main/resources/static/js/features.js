@@ -26,6 +26,60 @@ function accountTotalsByCurrency(list) {
 }
 const nextId = value => (value === '' || value == null ? null : Number(value));
 
+/** How far an account is below zero against its overdraft limit; null when it is not below zero (or is a card). */
+function overdraftUse(a) {
+    const balance = Number(a.balance), limit = Number(a.overdraftLimit) || 0;
+    if (a.type === 'CREDIT_CARD' || !(balance < 0)) return null;
+    const used = -balance;
+    return {used, limit, over: limit > 0 && used > limit, pct: limit > 0 ? Math.min(100, used / limit * 100) : 100};
+}
+
+/** The line under an account's name about its overdraft ("usando R$ 300 de R$ 1.000 do limite"). */
+function overdraftNote(a) {
+    const use = overdraftUse(a), limit = Number(a.overdraftLimit) || 0;
+    if (!use) return limit > 0 && a.type !== 'CREDIT_CARD' ? T('limite de {}').replace('{}', money(limit, a.currency)) : '';
+    if (!limit) return T('no negativo');
+    return use.over ? T('passou {} do limite de {}').replace('{}', money(use.used - limit, a.currency)).replace('{}', money(limit, a.currency))
+        : T('usando {} de {} do limite').replace('{}', money(use.used, a.currency)).replace('{}', money(limit, a.currency));
+}
+
+/**
+ * For an account below zero: the day the money still to come (income and bills, in date order) brings it back to zero
+ * in the next 3 months, how low it goes meanwhile, and what is expected at the end. Uses the same forecast as "Por vir".
+ */
+async function overdraftForecast(account) {
+    const from = todayIso(), to = addMonthsIso(from, 3);
+    const u = await api(`/api/upcoming?from=${from}&to=${to}&accountId=${account.id}`);
+    let running = Number(u.startBalance), lowest = running, lowestDate = from, backOn = null;
+    const items = u.items.filter(i => i.amount != null).map(i => ({date: i.date < from ? from : i.date, value: (i.type === 'INCOME' ? 1 : -1) * Number(i.amount)}));
+    for (let i = 0; i < items.length; i++) {
+        running += items[i].value;
+        if (i + 1 < items.length && items[i + 1].date === items[i].date) continue; // the whole day first
+        if (running < lowest) { lowest = running; lowestDate = items[i].date; }
+        if (running >= 0 && backOn == null) backOn = items[i].date;
+    }
+    return {backOn, lowest, lowestDate, end: Number(u.endBalance), unknown: u.unknownAmounts || 0};
+}
+
+/** Fills the box in the account sheet with the way out of the negative. */
+async function paintOverdraftForecast(account, box) {
+    try {
+        const f = await overdraftForecast(account), cur = account.currency, limit = Number(account.overdraftLimit) || 0;
+        const lines = [f.backOn
+            ? `<strong class="income">${T('Com o que está previsto, a conta volta ao positivo em {}.').replace('{}', isoToBr(f.backOn))}</strong>`
+            : `<strong class="expense">${T('Com o que está previsto para os próximos 3 meses, a conta continua no negativo (saldo previsto: {}).').replace('{}', money(f.end, cur))}</strong>`];
+        if (limit > 0 && -f.lowest > limit) {
+            lines.push(`<span class="expense">${T('Atenção: em {} a conta passa do limite do cheque especial em {}.').replace('{}', isoToBr(f.lowestDate)).replace('{}', money(-f.lowest - limit, cur))}</span>`);
+        } else if (f.lowest < Number(account.balance) - 0.005) {
+            lines.push(T('O ponto mais baixo previsto é {}, em {}.').replace('{}', money(f.lowest, cur)).replace('{}', isoToBr(f.lowestDate)));
+        }
+        if (f.unknown) lines.push(T('Há valores variáveis sem previsão: eles não entraram na conta.'));
+        box.innerHTML = `<div class="small muted">${T('Saída do negativo')}</div>${lines.map(l => `<div class="small" style="margin-top:4px">${l}</div>`).join('')}`;
+    } catch (e) {
+        box.hidden = true;
+    }
+}
+
 function options(list, selected, {none = null} = {}) {
     return (none ? `<option value="">${esc(none)}</option>` : '')
         + list.map(x => `<option value="${x.id}" ${x.id === selected ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -444,7 +498,7 @@ function openOccurrenceSheet(o) {
 /* ---------- More: menu and sub pages ---------- */
 function renderMore() {
     const pages = {accounts: renderAccountsPage, methods: renderMethodsPage, recurring: renderRecurringPage, installments: renderInstallmentsPage,
-        categories: renderCategoriesPage, trash: renderTrashPage, backup: renderBackupPage, sync: renderSyncPage, import: renderImportPage, templates: renderTemplatesPage, profiles: renderProfilesPage};
+        categories: renderCategoriesPage, trash: renderTrashPage, backup: renderBackupPage, import: renderImportPage, templates: renderTemplatesPage, profiles: renderProfilesPage};
     const page = pages[state.sub];
     if (page) page(); else renderMoreMenu();
 }
@@ -535,7 +589,6 @@ function renderMoreMenu() {
             <button class="row" id="report-more"><span class="avatar" style="background:var(--surface-2)">${ico('file')}</span><span class="grow"><span class="title">Relatório em PDF ou Excel</span><span class="small muted">Extrato de um mês ou de qualquer período</span></span></button>
             ${menuRow('import', 'upload', 'Importar extrato ou planilha', 'OFX do banco, CSV de banco/cartão ou o CSV exportado daqui')}
             ${menuRow('backup', 'shield', 'Backup e restauração', 'Salvar uma cópia de tudo ou voltar a uma cópia')}
-            ${state.sync && state.sync.available ? menuRow('sync', 'repeat', 'Sincronização', state.sync.configured ? `Conectado · última: ${syncWhen(state.sync.lastSyncAt)}` : 'Manter computador e celular com os mesmos dados') : ''}
             <a class="row" id="export-csv" href="/api/export.csv" download style="text-decoration:none;color:inherit"><span class="avatar" style="background:var(--surface-2)">${ico('download')}</span><span class="grow title">Exportar para planilha (CSV)</span></a>
             ${window.localApp && !window.debugBuild ? '' : `<button class="row" id="demo"><span class="avatar" style="background:var(--surface-2)">${ico('sparkles')}</span><span class="grow title">Carregar dados de exemplo</span></button>`}
             <button class="row" id="wipe"><span class="avatar" style="background:var(--surface-2)">${ico('trash')}</span><span class="grow title expense">Limpar tudo (mover para a lixeira)</span></button>
@@ -749,9 +802,17 @@ function renderAccountsPage() {
     const mainTotals = totalsByCurrency.get(currencyCode()) || {available: 0, saved: 0};
     const available = mainTotals.available, saved = mainTotals.saved;
     const otherCurrencies = [...totalsByCurrency.entries()].filter(([code]) => code !== currencyCode());
+    // balance plus what is left of the overdraft limits (accounts in the main currency, not saved, not cards)
+    const limits = active.filter(a => a.type !== 'CREDIT_CARD' && !a.saved && (a.currency || currencyCode()) === currencyCode() && Number(a.overdraftLimit) > 0);
+    const withLimits = available + limits.reduce((sum, a) => sum + Number(a.overdraftLimit), 0);
     const cardInfo = a => a.type === 'CREDIT_CARD' ? (a.closingDay && a.dueDay ? ` · fecha dia ${a.closingDay}, vence dia ${a.dueDay} · ver faturas` : ' · defina o fechamento') : '';
+    const overdraftRow = a => {
+        const note = overdraftNote(a), use = overdraftUse(a);
+        if (!note) return '';
+        return `<span class="small ${use ? 'expense' : 'muted'}">${esc(note)}</span>${use && use.limit ? `<span class="progress ${use.over ? 'over' : use.pct >= 80 ? 'warn' : ''}" style="margin-top:4px"><i style="width:${use.pct}%"></i></span>` : ''}`;
+    };
     const row = a => `<button class="row ${a.parentId ? 'sub-row' : ''} ${a.archived ? 'is-archived' : ''}" data-account="${a.id}" data-hold="account:${a.id}">${avatar(a.icon || 'bank', a.color)}
-        <span class="grow"><span class="title">${esc(a.name)}</span><span class="small muted">${[accountKind(a) + cardInfo(a), a.saved ? 'guardado' : '', a.parentName ? 'dentro de ' + esc(a.parentName) : '', a.archived ? 'arquivada' : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span></span>
+        <span class="grow"><span class="title">${esc(a.name)}</span><span class="small muted">${[accountKind(a) + cardInfo(a), a.saved ? 'guardado' : '', a.parentName ? 'dentro de ' + esc(a.parentName) : '', a.archived ? 'arquivada' : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span>${overdraftRow(a)}</span>
         <span class="amount ${Number(a.balance) < 0 ? 'expense' : ''}">${money(a.balance, a.currency)}</span></button>`;
     const mode = accountSortMode();
     // in manual mode every active account gets a handle at the edge: drag it (or use the arrow keys) to move it among its siblings
@@ -763,7 +824,8 @@ function renderAccountsPage() {
         <div class="account-sort"><span class="small muted">Ordenar:</span>
             ${[['name', 'Nome'], ['value', 'Valor'], ['manual', 'Manual']].map(([k, l]) => `<button type="button" data-sort="${k}" class="${k === mode ? 'active' : ''}">${l}</button>`).join('')}</div>
         <div class="card">
-            <div class="small muted">Disponível nas contas</div><div style="font-size:1.5rem;font-weight:800">${money(available)}</div>
+            <div class="small muted">Disponível nas contas</div><div class="${available < 0 ? 'expense' : ''}" style="font-size:1.5rem;font-weight:800">${money(available)}</div>
+            ${limits.length ? `<div class="small muted" style="margin-top:6px">${T('Com os limites do cheque especial: {}').replace('{}', `<strong>${money(withLimits)}</strong>`)}</div>` : ''}
             ${otherCurrencies.map(([code, t]) => `<div class="small muted" style="margin-top:6px">${esc(code)}: <strong>${money(t.available, code)}</strong>${t.hasSaved ? ` · guardado <strong>${money(t.saved, code)}</strong>` : ''}</div>`).join('')}
             ${saved ? `<div class="small muted" style="margin-top:6px">Guardado dentro das contas (cofrinhos, investimentos): <strong>${money(saved)}</strong> · Total: <strong>${money(available + saved)}</strong></div>` : ''}
             </div>
@@ -812,6 +874,10 @@ function openAccountSheet(account) {
                 ${account ? '<span class="small muted">Mudar a moeda não converte os valores.</span>' : ''}</div>
             <div class="field"><label for="a-balance" id="a-balance-label">Saldo inicial (${esc(currencySymbol(account?.currency || currencyCode()))})</label><input id="a-balance" inputmode="decimal" placeholder="0,00" autocomplete="off" value="${account ? moneyText(account.initialBalance) : ''}">
                 <span class="small muted">Quanto havia na conta antes de começar a lançar aqui. Pode ser negativo.</span></div>
+            <div class="field" id="a-od-field"><label for="a-overdraft">Limite do cheque especial (opcional)</label>
+                <input id="a-overdraft" inputmode="decimal" placeholder="0,00" autocomplete="off" value="${account?.overdraftLimit ? moneyText(account.overdraftLimit) : ''}">
+                <span class="small muted">Quanto a conta pode ficar abaixo de zero. O app mostra quanto do limite está em uso.</span></div>
+            ${account && Number(account.balance) < 0 && account.type !== 'CREDIT_CARD' ? '<div class="card" id="a-exit"><div class="small muted">Calculando a saída do negativo…</div></div>' : ''}
             ${account && account.type !== 'CREDIT_CARD' ? `<button type="button" class="btn block" id="a-adjust">${ico('pencil')} Corrigir saldo…</button>
                 <span class="small muted" style="margin-top:-6px">O saldo atual é ${money(account.balance, account.currency)}. Se não bate com o do banco, informe o certo e o app anota a diferença.</span>` : ''}
             <div class="field"><label>Ícone</label><div class="icon-picker" id="a-icons"></div></div>
@@ -822,6 +888,9 @@ function openAccountSheet(account) {
             </div>
         </form>`);
     bindAmountInput($('#a-balance', sheet), {signed: true});
+    bindAmountInput($('#a-overdraft', sheet));
+    const exitBox = $('#a-exit', sheet);
+    if (exitBox) paintOverdraftForecast(account, exitBox);
     const icon = iconPicker(sheet, '#a-icons', ACCOUNT_ICONS, account?.icon || 'bank');
     const colorOf = colorPicker(sheet, '#a-colors', account?.color || '#64B5F6');
     $('#a-currency', sheet).onchange = e => { $('#a-balance-label', sheet).textContent = T(`Saldo inicial (${currencySymbol(e.target.value)})`); };
@@ -829,6 +898,7 @@ function openAccountSheet(account) {
         const card = $('#a-card-toggle', sheet).checked;
         $('#a-card', sheet).hidden = !card;
         $('#a-card-hint', sheet).hidden = !card;
+        $('#a-od-field', sheet).hidden = card;
     };
     $('#a-card-toggle', sheet).onchange = paintCard;
     paintCard();
@@ -847,6 +917,9 @@ function openAccountSheet(account) {
         const typed = $('#a-balance', sheet).value.trim();
         const initialBalance = typed ? parseAmount(typed) : 0;
         if (Number.isNaN(initialBalance)) return toast('Saldo inicial inválido.');
+        const typedLimit = $('#a-overdraft', sheet).value.trim();
+        const overdraftLimit = typedLimit ? parseAmount(typedLimit) : 0;
+        if (Number.isNaN(overdraftLimit) || overdraftLimit < 0) return toast('Limite do cheque especial inválido.');
         // sem o seletor de tipo: só "cartão ou não"; uma conta antiga mantém o tipo que já tinha
         const type = $('#a-card-toggle', sheet).checked ? 'CREDIT_CARD' : (account && account.type !== 'CREDIT_CARD' ? account.type : 'CHECKING');
         const closingDay = Number($('#a-closing', sheet).value), dueDay = Number($('#a-due', sheet).value);
@@ -857,6 +930,7 @@ function openAccountSheet(account) {
         const body = {name, type, color: colorOf(), icon: icon(), initialBalance, currency: $('#a-currency', sheet).value,
             parentId: hasParts ? null : nextId($('#a-parent', sheet).value),
             archived: account ? $('#a-archived', sheet).checked : false, saved: $('#a-saved', sheet).checked,
+            overdraftLimit: $('#a-card-toggle', sheet).checked ? 0 : overdraftLimit,
             closingDay: type === 'CREDIT_CARD' ? closingDay : null, dueDay: type === 'CREDIT_CARD' ? dueDay : null};
         run(() => api(account ? `/accounts/${account.id}` : '/accounts', {method: account ? 'PUT' : 'POST', body}), 'Conta salva');
     };
@@ -1228,11 +1302,11 @@ function renderGoals() {
             ${goal ? `<span class="progress"><i style="width:${pct}%"></i></span><span class="budget-meta"><span>${pct.toFixed(0)}% de ${money(goal, p.currency)}</span></span>` : ''}</button>`;
     };
     const wishRow = w => `<div class="row wish-row" data-wish="${w.id}">
-        <span class="avatar" style="background:var(--surface-2)">${ico('gift')}</span>
+        ${catById(w.categoryId) ? avatar(catById(w.categoryId).icon, catById(w.categoryId).color) : `<span class="avatar" style="background:var(--surface-2)">${ico('gift')}</span>`}
         <span class="grow"><span class="title">${esc(w.name)}</span>
             <span class="small muted">${w.status === 'BOUGHT'
                 ? `Comprado em ${isoToBr(w.purchaseDate)} por ${money(w.realPrice, w.currency)}${w.estimatedPrice != null ? ` (estimado ${money(w.estimatedPrice, w.currency)})` : ''}`
-                : `${w.estimatedPrice != null ? 'Estimado ' + money(w.estimatedPrice, w.currency) : 'Sem preço estimado'}${w.potName ? ' · ' + esc(w.potName) : ''}`}</span></span>
+                : `${w.estimatedPrice != null ? 'Estimado ' + money(w.estimatedPrice, w.currency) : 'Sem preço estimado'}${w.potName ? ' · ' + esc(w.potName) : ''}`}${catById(w.categoryId) ? ' · ' + esc(catLabel(catById(w.categoryId))) : ''}</span></span>
         ${w.status === 'WISHED' ? `<button class="chip buy-chip" data-buy="${w.id}">Comprei</button>` : ''}</div>`;
 
     $('#view').innerHTML = `<div class="stack">
@@ -1463,6 +1537,7 @@ function openWishSheet(item) {
                 <div class="field"><label for="w-price" id="w-price-label">Preço estimado (${currencySymbol(item ? item.currency : currencyCode())})</label><input id="w-price" inputmode="numeric" placeholder="0,00" autocomplete="off" value="${moneyText(item?.estimatedPrice)}"></div>
                 <div class="field"><label for="w-pot">Pagar com a caixinha</label><select id="w-pot"></select></div>
             </div>
+            <div class="field"><label>Categoria</label><div class="cat-picker" id="w-cats"></div></div>
             <div class="field"><label for="w-url">Link</label><input id="w-url" maxlength="500" placeholder="Opcional" value="${esc(item?.url)}"></div>
             <div class="field"><label for="w-notes">Observação</label><textarea id="w-notes" rows="2" maxlength="255">${esc(item?.notes)}</textarea></div>
             <div class="form-actions">
@@ -1473,6 +1548,7 @@ function openWishSheet(item) {
             </div>
         </form>`);
     bindAmountInput($('#w-price', sheet));
+    const categoryOf = expenseCategoryPicker($('#w-cats', sheet), item?.categoryId);
     // only the pots in the item's currency (and that keep a balance of their own) can pay for it
     const paintWishPots = () => {
         const code = $('#w-currency', sheet).value;
@@ -1501,7 +1577,7 @@ function openWishSheet(item) {
         if (!name) return toast('Informe o nome do produto.');
         if (priceText && !(estimatedPrice > 0)) return toast('O preço estimado deve ser maior que zero.');
         const body = {name, estimatedPrice, potId: nextId($('#w-pot', sheet).value), currency: $('#w-currency', sheet).value,
-            url: $('#w-url', sheet).value.trim() || null, notes: $('#w-notes', sheet).value.trim() || null};
+            categoryId: categoryOf(), url: $('#w-url', sheet).value.trim() || null, notes: $('#w-notes', sheet).value.trim() || null};
         run(() => api(item ? `/wishes/${item.id}` : '/wishes', {method: item ? 'PUT' : 'POST', body}), 'Desejo salvo');
     };
 }
@@ -1525,11 +1601,12 @@ function openBuySheet(item) {
                 <div class="field"><label for="b2-account">Em qual conta?</label><select id="b2-account">${accountsHere.map(a => `<option value="${a.id}" ${a.id === defaultAccount ? 'selected' : ''}>${esc(accountLabel(a))}</option>`).join('')}</select></div>
                 <div class="field"><label for="b2-method">Forma de pagamento</label><select id="b2-method" data-create="method">${options(state.methods, null, {none: '—'})}</select></div>
             </div>
-            <div class="field"><label for="b2-category">Categoria</label><select id="b2-category">${categoryOptions('EXPENSE', null)}</select></div>
+            <div class="field"><label>Categoria</label><div class="cat-picker" id="b2-cats"></div></div>
             ${pot ? `<label class="switch-row"><input type="checkbox" id="b2-pot" ${Number(pot.balance) > 0 && (item.estimatedPrice == null || Number(pot.balance) >= Number(item.estimatedPrice)) ? 'checked' : ''}><span>Descontar da caixinha “${esc(pot.name)}”${info(`Saldo atual: ${money(pot.balance)}`)}</span></label>` : ''}
             <div class="form-actions"><button type="submit" class="btn primary">Registrar compra</button></div>
         </form>`);
     const dateValue = bindDate(sheet, 'b2-date');
+    const categoryOf = expenseCategoryPicker($('#b2-cats', sheet), item.categoryId);
     bindAmountInput($('#b2-price', sheet));
     // mostra o valor de cada parcela enquanto a pessoa digita
     const paintInstallments = () => {
@@ -1552,7 +1629,7 @@ function openBuySheet(item) {
             price, date: dateValue(), installments,
             accountId: Number($('#b2-account', sheet).value),
             paymentMethodId: nextId($('#b2-method', sheet).value),
-            categoryId: nextId($('#b2-category', sheet).value),
+            categoryId: categoryOf(),
             usePot: pot ? $('#b2-pot', sheet).checked : false
         }}), 'Compra registrada');
     };

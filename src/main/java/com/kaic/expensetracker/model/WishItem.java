@@ -17,7 +17,7 @@ import java.time.LocalDate;
 @Table(name = "wish_items")
 @Getter
 @Setter
-public class WishItem extends SyncEntity {
+public class WishItem extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -34,6 +34,11 @@ public class WishItem extends SyncEntity {
     private String currency;
 
     private String notes;
+
+    /** Expense category (optional); it comes already chosen when the item is bought. */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "category_id")
+    private Category category;
 
     @Column(length = 500)
     private String url;

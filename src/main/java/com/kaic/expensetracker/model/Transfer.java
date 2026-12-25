@@ -19,7 +19,7 @@ import java.time.LocalDateTime;
 @SQLRestriction("deleted_at is null")
 @Getter
 @Setter
-public class Transfer extends SyncEntity {
+public class Transfer extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

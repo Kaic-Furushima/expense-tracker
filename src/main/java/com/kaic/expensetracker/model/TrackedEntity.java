@@ -1,10 +1,8 @@
 package com.kaic.expensetracker.model;
 
-import com.kaic.expensetracker.sync.SyncTombstones;
 import jakarta.persistence.Column;
 import jakarta.persistence.EntityListeners;
 import jakarta.persistence.MappedSuperclass;
-import jakarta.persistence.PostRemove;
 import jakarta.persistence.PrePersist;
 import lombok.Getter;
 import lombok.Setter;
@@ -14,14 +12,14 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
- * What every synchronized row has: a {@code uuid} (the same on every device, unlike the numeric id) and the time of
- * its last change. Deleting a row for good leaves a tombstone so the other devices can delete it too.
+ * What every main row has: a {@code uuid} (it stays the same in a backup restored elsewhere, unlike the numeric id) and
+ * the time of its last change.
  */
 @MappedSuperclass
-@EntityListeners(SyncEntity.Listener.class)
+@EntityListeners(TrackedEntity.Listener.class)
 @Getter
 @Setter
-public abstract class SyncEntity {
+public abstract class TrackedEntity {
 
     @Column(name = "uuid", nullable = false, updatable = false, length = 36)
     private String uuid;
@@ -33,13 +31,8 @@ public abstract class SyncEntity {
     public static class Listener {
 
         @PrePersist
-        void ensureUuid(SyncEntity entity) {
+        void ensureUuid(TrackedEntity entity) {
             if (entity.uuid == null) entity.uuid = UUID.randomUUID().toString();
-        }
-
-        @PostRemove
-        void leaveTombstone(SyncEntity entity) {
-            SyncTombstones.record(entity);
         }
     }
 }

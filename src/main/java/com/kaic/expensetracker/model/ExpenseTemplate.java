@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
 @Table(name = "expense_templates")
 @Getter
 @Setter
-public class ExpenseTemplate extends SyncEntity {
+public class ExpenseTemplate extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

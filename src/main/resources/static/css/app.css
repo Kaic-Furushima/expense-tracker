@@ -549,8 +549,6 @@ select.pick-native { position: absolute; width: 1px; height: 1px; padding: 0; ma
 .pick-none { padding: 14px 0; text-align: center; }
 
 details.card > summary { cursor: pointer; }
-.tutorial { padding-left: 1.2rem; margin: .4rem 0; display: grid; gap: .5rem; }
-.tutorial .btn.small { padding: .15rem .6rem; min-height: 0; display: inline-block; }
 
 /* Explanations on demand (?), installment plan, quick create */
 .info-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 8px; border-radius: 50%; background: var(--surface-2); color: var(--muted); font-size: .72rem; font-weight: 800; vertical-align: middle; border: 1px solid var(--border); }

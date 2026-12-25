@@ -126,9 +126,15 @@ public class ExpenseController {
                 return Map.of("count", expenseService.markPaidAll(ids));
             case "SET_CATEGORY": {
                 Category category = request.categoryId() == null ? null : categoryService.getOrThrow(request.categoryId());
-                return Map.of("count", expenseService.updateAll(ids, e -> e.setCategory(category)));
+                return Map.of("count", expenseService.updateAll(ids, e -> {
+                    categoryService.requireKind(category, e.getType() == null ? TransactionType.EXPENSE : e.getType());
+                    e.setCategory(category);
+                }));
             }
             case "SET_ACCOUNT": {
+                if (request.accountId() == null) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe a conta.");
+                }
                 Account account = accountService.getOrThrow(request.accountId());
                 return Map.of("count", expenseService.updateAll(ids, e -> e.setAccount(account)));
             }

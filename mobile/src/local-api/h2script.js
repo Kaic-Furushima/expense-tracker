@@ -109,6 +109,12 @@ class Reader {
                 this.expect(')');
                 return decodeJava(raw);
             }
+            case 'SYSTEM_COMBINE_CLOB': { // texto longo, escrito em pedacos: so a copia que "Limpar tudo" deixa na lixeira, que nao vem para ca
+                this.expect('(');
+                this.value();
+                this.expect(')');
+                return null;
+            }
             default:
                 return this.fail();
         }

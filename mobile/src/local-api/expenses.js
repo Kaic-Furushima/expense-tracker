@@ -239,10 +239,15 @@ export class Expenses {
     insertPlan(f) {
         const plan = f.plan;
         const count = plan.length;
+        for (const s of plan) {
+            const year = Number(String(s.date ?? '').slice(0, 4));
+            if (isIsoDate(s.date) && (year < 2000 || year > 2100)) throw badRequest('A data deve estar entre os anos 2000 e 2100.');
+        }
         const amounts = plan.map(s => {
             if (s.amount == null || s.amount === '') return null;
             const cents = toCents(s.amount);
             if (!(cents > 0)) throw badRequest('O valor de cada parcela deve ser maior que zero.');
+            if (cents > 99999999999) throw badRequest('O valor é alto demais.');
             return cents;
         });
         const blank = amounts.filter(a => a == null).length;
@@ -323,7 +328,7 @@ export class Expenses {
             if (!list.length || list.length > MAX_BATCH) throw badRequest(`Selecione de 1 a ${MAX_BATCH} lançamentos.`);
         };
         const placeholders = () => list.map(() => '?').join(',');
-        const live = () => this.db.all(`select id, status from expenses where deleted_at is null and id in (${placeholders()})`, list);
+        const live = () => this.db.all(`select id, status, type from expenses where deleted_at is null and id in (${placeholders()})`, list);
         const touch = (sql, params) => this.db.tx(() => {
             const found = live();
             for (const e of found) this.db.run(sql, [...params, this.db.now(), e.id]);
@@ -343,11 +348,12 @@ export class Expenses {
             }
             case 'SET_CATEGORY': {
                 needIds();
-                if (categoryId != null) this.catalog.category(categoryId);
+                if (categoryId != null) for (const e of live()) this.catalog.requireKind(categoryId, e.type);
                 return {count: touch('update expenses set category_id = ?, updated_at = ? where id = ?', [categoryId ?? null])};
             }
             case 'SET_ACCOUNT': {
                 needIds();
+                if (accountId == null) throw badRequest('Informe a conta.');
                 this.catalog.account(accountId);
                 return {count: touch('update expenses set account_id = ?, updated_at = ? where id = ?', [accountId])};
             }

@@ -1,5 +1,5 @@
-// Esquema do SQLite do aplicativo. Consolida as migracoes Flyway V1..V13 do back-end Java, com duas diferencas
-// pensadas para a sincronizacao futura: toda tabela tem "uuid" (identidade estavel entre aparelhos) e "updated_at".
+// Esquema do SQLite do aplicativo. Consolida as migracoes Flyway V1..V13 do back-end Java, com duas diferencas:
+// toda tabela tem "uuid" (identidade que o backup leva) e "updated_at".
 // Dinheiro e guardado em centavos inteiros (colunas *_cents), sem erro de arredondamento.
 // Para mudar o esquema, acrescente uma entrada no fim de MIGRATIONS (nunca edite as antigas).
 
@@ -207,12 +207,11 @@ create table app_settings (
 );
 `;
 
-// --- Sincronizacao (ver src/sync/) ---
-// Tabelas que viajam entre os aparelhos, na ordem em que podem ser gravadas (quem e referenciado vem antes).
-export const SYNC_TABLES = ['categories', 'payment_methods', 'accounts', 'tags', 'expenses', 'budgets', 'transfers',
+// --- Sincronizacao: existiu ate a V12; a V13 apaga tudo. Continua aqui porque migracoes antigas nao se editam. ---
+const SYNC_TABLES = ['categories', 'payment_methods', 'accounts', 'tags', 'expenses', 'budgets', 'transfers',
     'recurring_payments', 'recurring_occurrences', 'pots', 'wish_items', 'pot_entries', 'expense_templates', 'attachments'];
 
-// "Agora" em milissegundos; sync_ctl.clock_ms (so os testes preenchem) tem prioridade sobre o relogio do SQLite.
+// "Agora" em milissegundos; sync_ctl.clock_ms, se preenchido, tem prioridade sobre o relogio do SQLite.
 const NOW_MS = "coalesce((select clock_ms from sync_ctl), cast((julianday('now') - 2440587.5) * 86400000 as integer))";
 
 /**
@@ -230,8 +229,8 @@ const triggersFor = t => [
 ];
 
 /**
- * Caixa de saida: qualquer inclusao, alteracao ou exclusao feita no aparelho anota a linha em sync_outbox (a menos que o
- * proprio sync esteja gravando: sync_ctl.applying = 1). O motor so precisa enviar o que esta na caixa.
+ * Caixa de saida: qualquer inclusao, alteracao ou exclusao feita no aparelho anota a linha em sync_outbox (a menos
+ * que sync_ctl.applying = 1).
  */
 function syncSchema() {
     const lines = [`
@@ -364,5 +363,19 @@ update recurring_payments set auto_pay = 1
 const V10 = `
 alter table recurring_payments add column every_months integer default 1;`;
 
-export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8, V9, V10];
+/** Categoria (opcional) do item da lista de desejos. Aceita nulo de proposito, como as outras colunas novas. */
+const V11 = `
+alter table wish_items add column category_id integer references categories (id) on delete set null;`;
+
+/** Limite do cheque especial da conta (nulo = sem limite informado). Aceita nulo de proposito, como as outras colunas novas. */
+const V12 = `
+alter table accounts add column overdraft_cents integer;`;
+
+// A sincronizacao entre aparelhos deixou de existir: saem os gatilhos e as tabelas que so ela usava.
+const V13 = [
+    ...[...SYNC_TABLES, 'expense_tags'].flatMap(t => ['ai', 'au', 'ad'].map(when => `drop trigger if exists sync_${when}_${t};`)),
+    ...['outbox', 'alias', 'pending', 'state', 'ctl'].map(t => `drop table if exists sync_${t};`)
+].join('\n');
+
+export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13];
 export const SCHEMA_VERSION = MIGRATIONS.length;

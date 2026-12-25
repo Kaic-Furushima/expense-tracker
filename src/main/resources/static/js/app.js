@@ -397,6 +397,47 @@ function categoryOptions(type, selected, none = 'Sem categoria') {
         `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(catLabel(c))}</option>`).join('');
 }
 
+/**
+ * The category picker with icons: a row of the categories of one kind, plus "Nova" and, with one chosen, its removal.
+ * {@code pick} receives the new choice (null for none) and is expected to paint the picker again.
+ */
+function paintCategoryPicker(box, kind, selected, pick) {
+    const choices = [{id: null, name: 'Nenhuma', icon: 'minus', color: '#9E9E9E'}, ...orderedCategories(kind)];
+    box.dataset.kind = kind;
+    box.innerHTML = choices.map(c =>
+        `<button type="button" class="cat-opt ${c.id === (selected ?? null) ? 'active' : ''}" data-id="${c.id ?? ''}" title="${esc(catLabel(c))}">${avatar(c.icon, c.color)}<span>${c.parentId ? '↳ ' : ''}${esc(c.name)}</span></button>`).join('')
+        + `<button type="button" class="cat-opt cat-new">${avatar('plus', '#9E9E9E')}<span>Nova</span></button>`;
+    const chosen = catById(selected);
+    if (chosen) {
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'btn danger'; del.style.gridColumn = '1 / -1';
+        del.textContent = T('Excluir categoria “{}”').replace('{}', chosen.name);
+        del.onclick = async () => {
+            if (!await confirmDialog(`Excluir a categoria “${chosen.name}”?`, {okLabel: 'Excluir'})) return;
+            try {
+                await api(`/categories/${chosen.id}`, {method: 'DELETE'});
+                state.categories = await api('/categories');
+                pick(null);
+                toast('Categoria excluída');
+            } catch (err) { toast(err.message); }
+        };
+        box.appendChild(del);
+    }
+    $$('.cat-opt[data-id]', box).forEach(b => b.onclick = () => pick(b.dataset.id ? Number(b.dataset.id) : null));
+    $('.cat-new', box).onclick = async () => {
+        const created = await quickCreate('category', {categoryKind: kind});
+        if (created) pick(created.id);
+    };
+}
+
+/** A picker of expense categories in a form; returns a function with the current choice. */
+function expenseCategoryPicker(box, selected) {
+    let current = catById(selected) ? selected : null;
+    const paint = () => paintCategoryPicker(box, 'EXPENSE', current, id => { current = id; paint(); });
+    paint();
+    return () => current;
+}
+
 /* ---------- Theme ---------- */
 function currentTheme() {
     const saved = document.documentElement.dataset.theme;
@@ -414,15 +455,25 @@ function applyTheme(theme) {
 
 /* ---------- Data loading ---------- */
 /** Reloads the month's data and redraws. Saving keeps the scroll position (U15); moving to another month starts at the top. */
-async function loadAll({keepScroll = true} = {}) {
+let loadNumber = 0, lastLoad = null;
+/** Changing months quickly starts several loads: only the last one reaches the screen, whatever order the answers come in. */
+function loadAll(options) {
+    lastLoad = loadScreen(++loadNumber, options);
+    return lastLoad;
+}
+
+async function loadScreen(number, {keepScroll = true} = {}) {
+    const stale = () => number !== loadNumber;
     const scrollY = window.scrollY;
     $('#month-label').textContent = monthLabel(state.month);
     try {
         // Occurrences first: loading them creates (and, when enabled, pays) what is due, which the lists below must show.
-        state.occurrences = await api(`/recurring/occurrences?month=${state.month}`);
-        state.rules = await api('/recurring');
+        const occurrences = await api(`/recurring/occurrences?month=${state.month}`);
+        if (stale()) return lastLoad;
+        const rules = await api('/recurring');
+        if (stale()) return lastLoad;
         const accountParam = state.accountFilter ? `&accountId=${state.accountFilter}` : state.currencyFilter ? `&currency=${state.currencyFilter}` : '';
-        const [categories, accounts, methods, settings, pots, wishes, tags, pending, summary, transactions, transfers, attachCounts, templates, profiles, syncStatus] = await Promise.all([
+        const [categories, accounts, methods, settings, pots, wishes, tags, pending, summary, transactions, transfers, attachCounts, templates, profiles] = await Promise.all([
             api('/categories'),
             api('/accounts'),
             api('/payment-methods'),
@@ -436,10 +487,11 @@ async function loadAll({keepScroll = true} = {}) {
             api(`/transfers?month=${state.month}${accountParam}`),
             api('/attachments/counts'),
             api('/templates'),
-            api('/profiles'),
-            api('/api/sync').catch(() => ({available: false}))
+            api('/profiles')
         ]);
-        state.sync = syncStatus;
+        if (stale()) return lastLoad;
+        state.occurrences = occurrences;
+        state.rules = rules;
         state.categories = categories;
         state.accounts = accounts;
         state.methods = methods;
@@ -475,15 +527,18 @@ async function loadAll({keepScroll = true} = {}) {
         state.transactions = byCurrency ? transactions.filter(t => inFilterCurrency(t.accountId)) : transactions;
         state.transfers = byCurrency ? transfers.filter(t => inFilterCurrency(t.fromAccountId) || inFilterCurrency(t.toAccountId)) : transfers;
         // Budgets are per category, across every account of one currency, so they keep using a summary of their own.
-        state.summaryAll = state.accountFilter || state.currencyFilter || state.budgetCurrency
+        const summaryAll = state.accountFilter || state.currencyFilter || state.budgetCurrency
             ? await api(`/api/summary?month=${state.month}${state.budgetCurrency ? `&currency=${state.budgetCurrency}` : ''}`) : summary;
+        if (stale()) return lastLoad;
+        state.summaryAll = summaryAll;
         render();
         window.scrollTo({top: keepScroll ? scrollY : 0});
         loadReminders();
         consumeWidgetAction();
     } catch (e) {
+        if (stale()) return lastLoad;
         $('#view').innerHTML = `<div class="card empty"><div class="big">${ico('wifi-off')}</div>Não foi possível carregar os dados.<br><span class="small">${esc(e.message)}</span><br><br><button class="btn primary" id="retry">Tentar de novo</button></div>`;
-        $('#retry').onclick = loadAll;
+        $('#retry').onclick = () => loadAll();
     }
 }
 
@@ -1465,36 +1520,7 @@ function openTransactionSheet(item, prefill) {
         const label = $('label[for="f-date"]', sheet);
         if (label) label.textContent = repeat ? 'Começa em' : status === 'PENDING' && mode !== 'TRANSFER' ? 'Vencimento' : 'Data';
     };
-    const paintCats = () => {
-        const kind = kindOf(mode);
-        const options = [{id: null, name: 'Nenhuma', icon: 'minus', color: '#9E9E9E'}, ...orderedCategories(kind)];
-        $('#f-cats', sheet).dataset.kind = kind;
-        $('#f-cats', sheet).innerHTML = options.map(c =>
-            `<button type="button" class="cat-opt ${c.id === categoryId ? 'active' : ''}" data-id="${c.id ?? ''}" title="${esc(catLabel(c))}">${avatar(c.icon, c.color)}<span>${c.parentId ? '↳ ' : ''}${esc(c.name)}</span></button>`).join('')
-            + `<button type="button" class="cat-opt cat-new" id="f-cat-new">${avatar('plus', '#9E9E9E')}<span>Nova</span></button>`;
-        const chosenCat = catById(categoryId);
-        if (chosenCat) {
-            const del = document.createElement('button');
-            del.type = 'button'; del.className = 'btn danger'; del.style.gridColumn = '1 / -1';
-            del.textContent = T('Excluir categoria “{}”').replace('{}', chosenCat.name);
-            del.onclick = async () => {
-                if (!await confirmDialog(`Excluir a categoria “${chosenCat.name}”?`, {okLabel: 'Excluir'})) return;
-                try {
-                    await api(`/categories/${chosenCat.id}`, {method: 'DELETE'});
-                    state.categories = await api('/categories');
-                    categoryId = null;
-                    paintCats();
-                    toast('Categoria excluída');
-                } catch (err) { toast(err.message); }
-            };
-            $('#f-cats', sheet).appendChild(del);
-        }
-        $$('.cat-opt[data-id]', sheet).forEach(b => b.onclick = () => { categoryId = b.dataset.id ? Number(b.dataset.id) : null; paintCats(); });
-        $('#f-cat-new', sheet).onclick = async () => {
-            const created = await quickCreate('category', {categoryKind: kind});
-            if (created) { categoryId = created.id; paintCats(); }
-        };
-    };
+    const paintCats = () => paintCategoryPicker($('#f-cats', sheet), kindOf(mode), categoryId, id => { categoryId = id; paintCats(); });
     $$('.seg button', sheet).forEach(b => b.onclick = () => { mode = b.dataset.mode; paintMode(); autoStatus(); paintStatus(); });
     /** "Repetir todo mês": the date gives the day of the month and the first month; the end month list starts there. */
     function paintRepeat() {

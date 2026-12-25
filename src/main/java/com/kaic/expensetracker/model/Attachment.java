@@ -17,7 +17,7 @@ import java.time.LocalDateTime;
 @Table(name = "attachments")
 @Getter
 @Setter
-public class Attachment extends SyncEntity {
+public class Attachment extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -107,10 +107,11 @@ public class WishController {
             @Size(max = 255, message = "A observação pode ter até 255 caracteres.") String notes,
             @Size(max = 500, message = "O link pode ter até 500 caracteres.") String url,
             Long potId,
-            @Size(max = 3, message = "Moeda inválida.") String currency) {
+            @Size(max = 3, message = "Moeda inválida.") String currency,
+            Long categoryId) {
 
         WishService.Draft toDraft() {
-            return new WishService.Draft(name, estimatedPrice, notes, url, potId, currency);
+            return new WishService.Draft(name, estimatedPrice, notes, url, potId, currency, categoryId);
         }
     }
 
@@ -129,13 +130,14 @@ public class WishController {
 
     public record WishResponse(Long id, String name, BigDecimal estimatedPrice, String notes, String url,
                                WishStatus status, Long potId, String potName, BigDecimal realPrice,
-                               LocalDate purchaseDate, Long expenseId, LocalDate createdAt, String currency) {
+                               LocalDate purchaseDate, Long expenseId, LocalDate createdAt, String currency, Long categoryId) {
         static WishResponse fromEntity(WishItem w, String currency) {
             return new WishResponse(w.getId(), w.getName(), w.getEstimatedPrice(), w.getNotes(), w.getUrl(), w.getStatus(),
                     w.getPot() == null ? null : w.getPot().getId(),
                     w.getPot() == null ? null : w.getPot().getName(),
                     w.getRealPrice(), w.getPurchaseDate(),
-                    w.getExpense() == null ? null : w.getExpense().getId(), w.getCreatedAt(), currency);
+                    w.getExpense() == null ? null : w.getExpense().getId(), w.getCreatedAt(), currency,
+                    w.getCategory() == null ? null : w.getCategory().getId());
         }
     }
 }

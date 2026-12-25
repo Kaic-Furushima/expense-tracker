@@ -51,6 +51,30 @@ describe('categorias de despesa e de receita', () => {
         assert.equal(status('POST', '/expenses', {name: 'y', amount: 10, date: '2026-05-01', type: 'EXPENSE', categoryId: food.id}), 201);
     });
 
+    it('lote, recorrente e compra de um desejo tambem recusam o tipo errado', () => {
+        const cats = ok('GET', '/categories');
+        const income = cats.find(c => c.kind === 'INCOME').id, expense = cats.find(c => c.kind === 'EXPENSE').id;
+        const tx = ok('POST', '/expenses', {name: 'Mercado', amount: 10, date: '2026-05-01', type: 'EXPENSE'});
+        const batch = body => status('POST', '/expenses/batch', {ids: [tx.id], ...body});
+        assert.equal(batch({action: 'SET_CATEGORY', categoryId: income}), 400);
+        assert.equal(batch({action: 'SET_CATEGORY', categoryId: expense}), 200);
+        assert.equal(batch({action: 'SET_ACCOUNT', accountId: null}), 400);
+        const rule = {name: 'Regra', type: 'EXPENSE', amount: 10, dayOfMonth: 5, active: false};
+        assert.equal(status('POST', '/recurring', {...rule, categoryId: income}), 400);
+        assert.equal(status('POST', '/recurring', {...rule, categoryId: expense}), 201);
+        const wish = ok('POST', '/wishes', {name: 'Fone'});
+        assert.equal(status('POST', `/wishes/${wish.id}/buy`, {price: 10, categoryId: income}), 400);
+    });
+
+    it('parcelas seguem os limites de um lancamento; dia que nao existe e recusado', () => {
+        const send = second => status('POST', '/expenses', {name: 'P', amount: 10, date: '2026-05-01', type: 'EXPENSE',
+            installmentPlan: [{date: '2026-05-01'}, second]});
+        assert.equal(send({date: '9999-05-01'}), 400);
+        assert.equal(send({date: '2026-06-01', amount: 99999999999}), 400);
+        assert.equal(send({date: '2026-02-31'}), 400);
+        assert.equal(send({date: '2028-02-29'}), 201);
+    });
+
     it('copiar leva a categoria e as subcategorias para o outro tipo, sem duplicar nomes', () => {
         const parent = ok('POST', '/categories', {name: 'Casa', kind: 'EXPENSE'});
         ok('POST', '/categories', {name: 'Luz', parentId: parent.id});

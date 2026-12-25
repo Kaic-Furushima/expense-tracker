@@ -19,7 +19,7 @@ const FROM_H2 = {
     payment_methods: {id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], name: 'name'},
     accounts: {
         id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], name: 'name', type: 'type', color: 'color', icon: 'icon', initial_cents: ['initial_balance', 'cents'],
-        archived: ['archived', 'bool'], parent_id: 'parent_id', closing_day: 'closing_day', due_day: 'due_day', saved: ['saved', 'bool'], currency: 'currency'
+        archived: ['archived', 'bool'], parent_id: 'parent_id', closing_day: 'closing_day', due_day: 'due_day', saved: ['saved', 'bool'], currency: 'currency', overdraft_cents: ['overdraft_limit', 'cents']
     },
     expenses: {
         id: 'id', uuid: 'uuid', name: 'name', description: 'description', amount_cents: ['amount', 'cents'], date: 'date', type: 'type',
@@ -51,7 +51,7 @@ const FROM_H2 = {
     wish_items: {
         id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], name: 'name', estimated_cents: ['estimated_price', 'cents'], notes: 'notes', url: 'url', status: 'status',
         pot_id: 'pot_id', real_cents: ['real_price', 'cents'], purchase_date: 'purchase_date', expense_id: 'expense_id',
-        created_at: ['created_at', 'ts'], currency: 'currency'
+        created_at: ['created_at', 'ts'], currency: 'currency', category_id: 'category_id'
     },
     pot_entries: {
         id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], pot_id: 'pot_id', entry_date: 'entry_date', amount_cents: ['amount', 'cents'], kind: 'kind', note: 'note',

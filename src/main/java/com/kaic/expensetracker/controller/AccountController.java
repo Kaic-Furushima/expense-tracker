@@ -93,24 +93,27 @@ public class AccountController {
             Integer closingDay,
             Integer dueDay,
             Boolean saved,
-            @Size(max = 3, message = "Moeda inválida.") String currency) {
+            @Size(max = 3, message = "Moeda inválida.") String currency,
+            @DecimalMin(value = "0", message = "O limite não pode ser negativo.")
+            @DecimalMax(value = "999999999.99", message = "O limite é alto demais.") BigDecimal overdraftLimit) {
 
         AccountService.Draft toDraft() {
             return new AccountService.Draft(name, type, color, icon, initialBalance, parentId, Boolean.TRUE.equals(archived),
-                    closingDay, dueDay, saved, currency);
+                    closingDay, dueDay, saved, currency, overdraftLimit);
         }
     }
 
     public record AccountResponse(Long id, String name, AccountType type, String color, String icon,
                                   BigDecimal initialBalance, boolean archived, Long parentId, String parentName,
                                   BigDecimal balance, Integer closingDay, Integer dueDay, boolean saved,
-                                  String currency) {
+                                  String currency, BigDecimal overdraftLimit) {
         public static AccountResponse fromEntity(Account a, BigDecimal balance, String currency) {
             Account parent = a.getParent();
             return new AccountResponse(a.getId(), a.getName(), a.getType(), a.getColor(), a.getIcon(),
                     a.getInitialBalance(), a.isArchived(), parent == null ? null : parent.getId(),
                     parent == null ? null : parent.getName(), balance,
-                    a.getClosingDay(), a.getDueDay(), Boolean.TRUE.equals(a.getSaved()), currency);
+                    a.getClosingDay(), a.getDueDay(), Boolean.TRUE.equals(a.getSaved()), currency,
+                    a.getOverdraftLimit());
         }
     }
 }

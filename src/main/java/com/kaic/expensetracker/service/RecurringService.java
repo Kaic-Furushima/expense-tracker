@@ -1,5 +1,6 @@
 package com.kaic.expensetracker.service;
 
+import com.kaic.expensetracker.model.Category;
 import com.kaic.expensetracker.model.Expense;
 import com.kaic.expensetracker.model.OccurrenceStatus;
 import com.kaic.expensetracker.model.RecurringOccurrence;
@@ -82,6 +83,7 @@ public class RecurringService {
 
     @Transactional
     public RecurringPayment create(Draft draft) {
+        ScheduleLock.hold();
         RecurringPayment payment = new RecurringPayment();
         apply(payment, draft);
         RecurringPayment saved = payments.save(payment);
@@ -91,6 +93,7 @@ public class RecurringService {
 
     @Transactional
     public RecurringPayment update(Long id, Draft draft) {
+        ScheduleLock.hold();
         RecurringPayment payment = getOrThrow(id);
         apply(payment, draft);
         RecurringPayment saved = payments.save(payment);
@@ -136,6 +139,7 @@ public class RecurringService {
      */
     @Transactional
     public void delete(Long id, boolean withTransactions) {
+        ScheduleLock.hold();
         getOrThrow(id);
         if (withTransactions) {
             List<Long> created = occurrences.findByRecurring(getOrThrow(id)).stream()
@@ -161,7 +165,8 @@ public class RecurringService {
      * come be paid (or skipped) ahead of time, for example on the 26th for one due on the 1st of next month.
      */
     @Transactional
-    public synchronized RecurringOccurrence occurrenceFor(Long recurringId, YearMonth month) {
+    public RecurringOccurrence occurrenceFor(Long recurringId, YearMonth month) {
+        ScheduleLock.hold();
         RecurringPayment payment = getOrThrow(recurringId);
         if (!payment.isActive() || month.isBefore(payment.start()) || (payment.end() != null && month.isAfter(payment.end()))
                 || !payment.hits(month)) {
@@ -182,8 +187,9 @@ public class RecurringService {
      * payment is on, pays the ones that are due. Safe to call repeatedly (and after the app was closed for days).
      */
     @Transactional
-    public synchronized void sync() {
-        YearMonth now = YearMonth.now();
+    public void sync() {
+        ScheduleLock.hold();
+        YearMonth now = YearMonth.now(clock);
         LocalDate today = LocalDate.now(clock);
 
         for (RecurringPayment payment : payments.findByActiveTrue()) {
@@ -220,6 +226,7 @@ public class RecurringService {
     @Transactional
     public RecurringOccurrence pay(Long occurrenceId, LocalDate date, BigDecimal amount, Long accountId,
                                    Long paymentMethodId) {
+        ScheduleLock.hold();
         RecurringOccurrence occurrence = getOccurrence(occurrenceId);
         if (occurrence.getStatus() == OccurrenceStatus.PAID) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este pagamento já foi feito.");
@@ -229,6 +236,7 @@ public class RecurringService {
 
     @Transactional
     public RecurringOccurrence skip(Long occurrenceId) {
+        ScheduleLock.hold();
         RecurringOccurrence occurrence = getOccurrence(occurrenceId);
         if (occurrence.getStatus() == OccurrenceStatus.PAID) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este pagamento já foi feito.");
@@ -245,6 +253,7 @@ public class RecurringService {
      */
     @Transactional
     public RecurringOccurrence unpay(Long occurrenceId) {
+        ScheduleLock.hold();
         RecurringOccurrence occurrence = getOccurrence(occurrenceId);
         if (occurrence.getStatus() != OccurrenceStatus.PAID) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este pagamento ainda não foi feito.");
@@ -269,6 +278,7 @@ public class RecurringService {
 
     @Transactional
     public RecurringOccurrence reopen(Long occurrenceId) {
+        ScheduleLock.hold();
         RecurringOccurrence occurrence = getOccurrence(occurrenceId);
         if (occurrence.getStatus() != OccurrenceStatus.SKIPPED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Só é possível reabrir um pagamento pulado.");
@@ -322,7 +332,7 @@ public class RecurringService {
         if (!d.variableAmount() && (d.amount() == null || d.amount().signum() <= 0)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe o valor ou marque como variável.");
         }
-        YearMonth start = d.startMonth() == null || d.startMonth().isBlank() ? YearMonth.now() : parseMonth(d.startMonth());
+        YearMonth start = d.startMonth() == null || d.startMonth().isBlank() ? YearMonth.now(clock) : parseMonth(d.startMonth());
         YearMonth end = d.endMonth() == null || d.endMonth().isBlank() ? null : parseMonth(d.endMonth());
         if (end != null && end.isBefore(start)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O mês final não pode ser anterior ao inicial.");
@@ -334,7 +344,9 @@ public class RecurringService {
         payment.setDayOfMonth(d.dayOfMonth());
         payment.setAccount(d.accountId() == null ? accountService.defaultAccount() : accountService.getOrThrow(d.accountId()));
         payment.setPaymentMethod(d.paymentMethodId() == null ? null : paymentMethodService.getOrThrow(d.paymentMethodId()));
-        payment.setCategory(d.categoryId() == null ? null : categoryService.getOrThrow(d.categoryId()));
+        Category category = d.categoryId() == null ? null : categoryService.getOrThrow(d.categoryId());
+        categoryService.requireKind(category, payment.getType());
+        payment.setCategory(category);
         payment.setActive(d.active());
         payment.setAutoPay(d.autoPay() && !d.variableAmount());
         payment.setEveryMonths(Math.min(Math.max(d.everyMonths(), 1), 120));

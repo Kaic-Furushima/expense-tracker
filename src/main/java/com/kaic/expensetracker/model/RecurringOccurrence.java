@@ -14,7 +14,7 @@ import java.time.LocalDate;
 @Table(name = "recurring_occurrences")
 @Getter
 @Setter
-public class RecurringOccurrence extends SyncEntity {
+public class RecurringOccurrence extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

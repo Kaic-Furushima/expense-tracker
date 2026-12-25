@@ -171,6 +171,8 @@ function runBatch(kind) {
             }, 'Lançamentos marcados como pagos'));
     }
     if (!n) return;
+    const kinds = new Set(selectedTx().map(t => kindOf(t.type)));
+    if (kind === 'category' && kinds.size > 1) return toast('Selecione só despesas ou só receitas para mudar a categoria.');
     if (skippedOcc) toast(`${skippedOcc === 1 ? '1 recorrente fica' : skippedOcc + ' recorrentes ficam'} de fora: edite pela recorrência.`);
     if (kind === 'delete') {
         return confirmDialog(`Mover ${n === 1 ? '1 lançamento' : n + ' lançamentos'} para a lixeira?`, {okLabel: 'Mover para a lixeira'}).then(ok => {
@@ -186,7 +188,7 @@ function runBatch(kind) {
     const sheet = openSheet(`<h2>${kind === 'category' ? 'Mudar a categoria' : kind === 'account' ? 'Mudar a conta' : 'Adicionar uma tag'}</h2>
         <p class="small muted sheet-sub">Vale para os ${n} lançamentos selecionados.</p>
         <form id="batch-form" novalidate>
-            ${kind === 'category' ? `<div class="field"><label for="b-value">Nova categoria</label><select id="b-value"><option value="">Sem categoria</option>${orderedCategories().map(c =>
+            ${kind === 'category' ? `<div class="field"><label for="b-value">Nova categoria</label><select id="b-value"><option value="">Sem categoria</option>${orderedCategories([...kinds][0]).map(c =>
                 `<option value="${c.id}">${esc(catOptionLabel(c))}</option>`).join('')}</select></div>` : ''}
             ${kind === 'account' ? `<div class="field"><label for="b-value">Nova conta</label><select id="b-value">${accountOptions(defaultAccountId())}</select></div>` : ''}
             ${kind === 'tag' ? '<div class="field"><label for="b-value">Tag</label><input id="b-value" maxlength="40" placeholder="#reembolso" autocomplete="off"></div>' : ''}

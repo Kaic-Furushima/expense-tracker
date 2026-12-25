@@ -120,6 +120,16 @@ INSERT INTO "PUBLIC"."T" VALUES
         assert.equal(rows[2].note, 'linha1\nlinha2 ç');
     });
 
+    it('o texto longo que "Limpar tudo" deixa na lixeira do computador nao impede ler o resto', () => {
+        const t = parseH2Script(`CREATE CACHED TABLE "PUBLIC"."TRASH_SNAPSHOTS"(\n    "ID" BIGINT NOT NULL,\n    "PAYLOAD" CHARACTER LARGE OBJECT NOT NULL\n);
+CREATE CACHED LOCAL TEMPORARY TABLE IF NOT EXISTS SYSTEM_LOB_STREAM(ID INT NOT NULL, PART INT NOT NULL, CDATA VARCHAR, BDATA VARBINARY);
+INSERT INTO SYSTEM_LOB_STREAM VALUES(0, 0, U&'{"a":1}', NULL);
+INSERT INTO "PUBLIC"."TRASH_SNAPSHOTS" VALUES\n(1, SYSTEM_COMBINE_CLOB(0));
+CREATE CACHED TABLE "PUBLIC"."T"(\n    "A" INT\n);\nINSERT INTO "PUBLIC"."T" VALUES\n(7);`);
+        assert.deepEqual(t.get('t').rows, [{a: 7}]);
+        assert.deepEqual(t.get('trash_snapshots').rows, [{id: 1, payload: null}]);
+    });
+
     it('recusa script que nao e um backup valido', () => {
         assert.throws(() => parseH2Script(`CREATE TABLE "PUBLIC"."T"("A" INT);\nINSERT INTO "PUBLIC"."T" VALUES\n(1, 2);`), e => e.status === 400);
         assert.throws(() => api.services.backup.restore('CREATE TABLE x (a int);'), e => e.status === 400);

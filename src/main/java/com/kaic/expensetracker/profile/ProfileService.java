@@ -10,7 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 import javax.sql.DataSource;
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,8 +30,7 @@ import java.util.regex.Pattern;
  * lives in {@code <data>/profiles.properties}. There is no login: anyone using the app can switch profiles.
  * <p>
  * Removing a profile first moves it to the profiles' trash (nothing is deleted); it can be restored from there or
- * deleted for good. For the sync every profile has a {@code syncId} (the same on every device; the main profile is
- * always {@code default}), the time of its last change and, when trashed, the time it was trashed.
+ * deleted for good.
  */
 @Service
 public class ProfileService {
@@ -41,24 +40,13 @@ public class ProfileService {
     public static final int MAX_PROFILES = 10;
     public static final int MAX_NAME = 40;
     public static final Set<String> LANGUAGES = Set.of("pt", "en", "es");
-    /** What the hub calls the main profile (the phone's main profile too). */
-    public static final String MAIN_SYNC_ID = "default";
 
     private static final Pattern ID = Pattern.compile("[a-z0-9]{1,16}");
-    private static final Pattern SYNC_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
 
     public record Profile(String id, String name) {
     }
 
     public record TrashedProfile(String id, String name, long trashedAt) {
-    }
-
-    /** What the sync registry carries about a profile. {@code trashedAt} is null when the profile is in use. */
-    public record RegistryEntry(String id, String syncId, String name, long updatedAt, Long trashedAt) {
-    }
-
-    /** A profile deleted for good here; the sync tells the other devices. */
-    public record Purged(String syncId, long at) {
     }
 
     private final ProfileDataSource dataSource;
@@ -71,6 +59,24 @@ public class ProfileService {
         }
         this.dataSource = profileDataSource;
         this.file = profileDataSource.folderOf(ProfileContext.MAIN).resolve("profiles.properties");
+        removeSyncLeftovers();
+    }
+
+    /** Older versions could sync with other devices: the saved connection (which has passwords) and its marks are erased. */
+    private void removeSyncLeftovers() {
+        try {
+            Files.deleteIfExists(file.resolveSibling("sync.json"));
+        } catch (IOException e) {
+            log.warn("Não foi possível apagar a conexão de sincronização antiga", e);
+        }
+        Properties p = read();
+        if (p.stringPropertyNames().stream().noneMatch(ProfileService::isSyncKey)) return;
+        p.stringPropertyNames().stream().filter(ProfileService::isSyncKey).forEach(p::remove);
+        write(p);
+    }
+
+    private static boolean isSyncKey(String key) {
+        return key.equals("purged") || key.startsWith("sync.") || key.startsWith("sent.") || key.startsWith("updated.");
     }
 
     // ---- lists ----
@@ -155,19 +161,15 @@ public class ProfileService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Limite de " + MAX_PROFILES + " perfis atingido.");
         }
         requireFreeName(name, null);
-        return add(p, UUID.randomUUID().toString().replace("-", "").substring(0, 8), UUID.randomUUID().toString(), name, null,
-                System.currentTimeMillis());
+        return add(p, UUID.randomUUID().toString().replace("-", "").substring(0, 8), name);
     }
 
-    private Profile add(Properties p, String id, String syncId, String name, Long trashedAt, long updatedAt) {
+    private Profile add(Properties p, String id, String name) {
         dataSource.forProfile(id); // creates the database and brings it up to date before the profile is listed
         List<String> all = new ArrayList<>(ids(p));
         all.add(id);
         p.setProperty("ids", String.join(",", all));
         p.setProperty("name." + id, name);
-        p.setProperty("sync." + id, syncId);
-        p.setProperty("updated." + id, Long.toString(updatedAt));
-        if (trashedAt != null) p.setProperty("trashed." + id, Long.toString(trashedAt));
         write(p);
         return new Profile(id, name);
     }
@@ -180,7 +182,6 @@ public class ProfileService {
         requireFreeName(name, id);
         Properties p = read();
         p.setProperty("name." + id, name);
-        touch(p, id);
         write(p);
         return new Profile(id, name);
     }
@@ -195,7 +196,6 @@ public class ProfileService {
         }
         Properties p = read();
         p.setProperty("trashed." + id, Long.toString(System.currentTimeMillis()));
-        touch(p, id);
         if (id.equals(p.getProperty("last"))) {
             p.setProperty("last", ProfileContext.MAIN);
         }
@@ -210,23 +210,20 @@ public class ProfileService {
         }
         p.setProperty("name." + id, freeName(p.getProperty("name." + id, id), id));
         p.remove("trashed." + id);
-        touch(p, id);
         write(p);
         return new Profile(id, p.getProperty("name." + id));
     }
 
     /**
      * Deletes a profile that is in the trash for good. Its data is not erased: the folder is renamed to
-     * {@code <id>.removido-<date>} so it can still be recovered by hand. The sync tells the other devices.
+     * {@code <id>.removido-<date>} so it can still be recovered by hand.
      */
     public synchronized void purge(String id) {
         Properties p = read();
         if (!ids(p).contains(id) || p.getProperty("trashed." + id) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Só dá para excluir de vez um perfil que está na lixeira.");
         }
-        String syncId = syncIdIn(p, id);
         drop(p, id);
-        addPurged(p, syncId, System.currentTimeMillis());
         write(p);
         archiveFolder(id);
     }
@@ -235,7 +232,7 @@ public class ProfileService {
         List<String> all = new ArrayList<>(ids(p));
         all.remove(id);
         p.setProperty("ids", String.join(",", all));
-        for (String key : new String[]{"name.", "sync.", "updated.", "trashed.", "sent."}) p.remove(key + id);
+        for (String key : new String[]{"name.", "trashed."}) p.remove(key + id);
         if (id.equals(p.getProperty("last"))) {
             p.setProperty("last", ProfileContext.MAIN);
         }
@@ -252,101 +249,6 @@ public class ProfileService {
         } catch (IOException e) {
             throw new IllegalStateException("O perfil foi removido, mas a pasta dele não pôde ser renomeada", e);
         }
-    }
-
-    // ---- sync registry ----
-
-    /** The identity of a profile on the hub (the main profile is always {@code default}). */
-    public synchronized String syncIdOf(String id) {
-        if (ProfileContext.MAIN.equals(id)) return MAIN_SYNC_ID;
-        Properties p = read();
-        if (!ids(p).contains(id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Perfil não encontrado.");
-        String existing = p.getProperty("sync." + id);
-        if (existing != null) return existing;
-        String made = UUID.randomUUID().toString(); // profiles made before the sync existed
-        p.setProperty("sync." + id, made);
-        write(p);
-        return made;
-    }
-
-    /** Every known profile, the trashed ones too, with what the registry carries. */
-    public synchronized List<RegistryEntry> registry() {
-        Properties p = read();
-        List<RegistryEntry> out = new ArrayList<>();
-        out.add(new RegistryEntry(ProfileContext.MAIN, MAIN_SYNC_ID, p.getProperty("name.main", "Principal"),
-                longOf(p, "updated.main", 0), null));
-        for (String id : ids(p)) {
-            String at = p.getProperty("trashed." + id);
-            out.add(new RegistryEntry(id, syncIdIn(p, id), p.getProperty("name." + id, id), longOf(p, "updated." + id, 0),
-                    at == null ? null : Long.parseLong(at)));
-        }
-        return out;
-    }
-
-    public synchronized long registrySentAt(String id) {
-        return longOf(read(), "sent." + id, -1);
-    }
-
-    public synchronized void markRegistrySent(String id, long updatedAt) {
-        Properties p = read();
-        p.setProperty("sent." + id, Long.toString(updatedAt));
-        write(p);
-    }
-
-    public synchronized List<Purged> purged() {
-        List<Purged> out = new ArrayList<>();
-        for (String item : read().getProperty("purged", "").split(",")) {
-            String[] parts = item.trim().split("@");
-            if (parts.length == 2 && SYNC_ID.matcher(parts[0]).matches()) out.add(new Purged(parts[0], Long.parseLong(parts[1])));
-        }
-        return out;
-    }
-
-    public synchronized void forgetPurged(String syncId) {
-        Properties p = read();
-        List<Purged> keep = purged().stream().filter(x -> !x.syncId().equals(syncId)).toList();
-        p.setProperty("purged", String.join(",", keep.stream().map(x -> x.syncId() + "@" + x.at()).toList()));
-        write(p);
-    }
-
-    public synchronized String idOfSync(String syncId) {
-        if (MAIN_SYNC_ID.equals(syncId)) return ProfileContext.MAIN;
-        Properties p = read();
-        for (String id : ids(p)) if (syncId.equals(p.getProperty("sync." + id))) return id;
-        return null;
-    }
-
-    /** A profile another device made: created here with the same identity (its data comes with the next data sync). */
-    public synchronized Profile createFromRemote(String syncId, String name, Long trashedAt, long updatedAt) {
-        if (!SYNC_ID.matcher(syncId).matches()) throw new IllegalArgumentException("Identificador de perfil inválido.");
-        Properties p = read();
-        if (inUse(p) >= MAX_PROFILES) throw new IllegalStateException("Limite de " + MAX_PROFILES + " perfis atingido.");
-        Profile made = add(p, UUID.randomUUID().toString().replace("-", "").substring(0, 8), syncId, freeName(cleanName(name), null),
-                trashedAt, updatedAt);
-        Properties after = read();
-        after.setProperty("sent." + made.id(), Long.toString(updatedAt)); // it came from the hub: nothing to send back
-        write(after);
-        return made;
-    }
-
-    /** What another device changed about a profile (name, trash). The time it carries becomes ours, so it is not sent back. */
-    public synchronized void updateFromRemote(String id, String name, Long trashedAt, long updatedAt) {
-        Properties p = read();
-        p.setProperty("name." + id, freeName(cleanName(name), id));
-        if (trashedAt == null) p.remove("trashed." + id); else p.setProperty("trashed." + id, Long.toString(trashedAt));
-        if (trashedAt != null && id.equals(p.getProperty("last"))) p.setProperty("last", ProfileContext.MAIN);
-        p.setProperty("updated." + id, Long.toString(updatedAt));
-        p.setProperty("sent." + id, Long.toString(updatedAt));
-        write(p);
-    }
-
-    /** Another device deleted the profile for good: the same here (the data folder is kept aside, as usual). */
-    public synchronized void purgeFromRemote(String id) {
-        Properties p = read();
-        if (!ids(p).contains(id)) return;
-        drop(p, id);
-        write(p);
-        archiveFolder(id);
     }
 
     /** Runs {@code action} once for every profile in use (background jobs). A failure in one does not stop the others. */
@@ -379,25 +281,6 @@ public class ProfileService {
     /** How many profiles count against the limit: the main one and the ones not in the trash. */
     private static int inUse(Properties p) {
         return 1 + (int) ids(p).stream().filter(id -> p.getProperty("trashed." + id) == null).count();
-    }
-
-    private void touch(Properties p, String id) {
-        p.setProperty("updated." + id, Long.toString(System.currentTimeMillis()));
-    }
-
-    private static void addPurged(Properties p, String syncId, long at) {
-        String old = p.getProperty("purged", "");
-        p.setProperty("purged", (old.isBlank() ? "" : old + ",") + syncId + "@" + at);
-    }
-
-    private static String syncIdIn(Properties p, String id) {
-        String s = p.getProperty("sync." + id);
-        return s != null ? s : "legacy-" + id; // read-only fallback; syncIdOf() writes a real one
-    }
-
-    private static long longOf(Properties p, String key, long fallback) {
-        String v = p.getProperty(key);
-        return v == null ? fallback : Long.parseLong(v);
     }
 
     private void requireFreeName(String name, String exceptId) {
@@ -449,10 +332,9 @@ public class ProfileService {
 
     private void write(Properties p) {
         try {
-            Files.createDirectories(file.getParent());
-            try (Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                p.store(out, "Pocketful - perfis");
-            }
+            StringWriter out = new StringWriter();
+            p.store(out, "Pocketful - perfis");
+            SafeFile.write(file, out.toString());
         } catch (IOException e) {
             throw new IllegalStateException("Não foi possível salvar a lista de perfis", e);
         }

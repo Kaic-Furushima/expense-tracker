@@ -72,7 +72,7 @@ public class ProfileController {
         return snapshot(ProfileContext.current());
     }
 
-    /** Deletes a profile that is in the trash for good (the sync tells the other devices). */
+    /** Deletes a profile that is in the trash for good. */
     @DeleteMapping("/profiles/{id}/purge")
     public ProfilesResponse purge(@PathVariable String id) {
         profiles.purge(id);

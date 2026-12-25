@@ -20,7 +20,8 @@ export class Wishes {
         return {
             id: w.id, name: w.name, estimatedPrice: fromCents(w.estimated_cents), notes: w.notes, url: w.url, status: w.status,
             potId: w.pot_id, potName: w.pot_name ?? null, realPrice: fromCents(w.real_cents), purchaseDate: w.purchase_date,
-            expenseId: w.expense_id, createdAt: w.created_at.slice(0, 10), currency: w.currency ?? this.catalog.mainCurrency()
+            expenseId: w.expense_id, createdAt: w.created_at.slice(0, 10), currency: w.currency ?? this.catalog.mainCurrency(),
+            categoryId: w.category_id
         };
     }
 
@@ -41,9 +42,9 @@ export class Wishes {
     create(body) {
         return this.db.tx(() => {
             const f = this.validate(body);
-            const {lastId} = this.db.run(`insert into wish_items (uuid, name, estimated_cents, notes, url, status, pot_id, currency, created_at, updated_at)
-                                          values (?, ?, ?, ?, ?, 'WISHED', ?, ?, ?, ?)`,
-                [this.db.newId(), f.name, f.cents, f.notes, f.url, f.potId, f.currency, isoDate(this.db.clock()), this.db.now()]);
+            const {lastId} = this.db.run(`insert into wish_items (uuid, name, estimated_cents, notes, url, status, pot_id, currency, category_id, created_at, updated_at)
+                                          values (?, ?, ?, ?, ?, 'WISHED', ?, ?, ?, ?, ?)`,
+                [this.db.newId(), f.name, f.cents, f.notes, f.url, f.potId, f.currency, f.categoryId, isoDate(this.db.clock()), this.db.now()]);
             return this.response(this.row(lastId));
         });
     }
@@ -52,8 +53,8 @@ export class Wishes {
         return this.db.tx(() => {
             const current = this.row(id);
             const f = this.validate(body, current);
-            this.db.run('update wish_items set name = ?, estimated_cents = ?, notes = ?, url = ?, pot_id = ?, currency = ?, updated_at = ? where id = ?',
-                [f.name, f.cents, f.notes, f.url, f.potId, f.currency, this.db.now(), id]);
+            this.db.run('update wish_items set name = ?, estimated_cents = ?, notes = ?, url = ?, pot_id = ?, currency = ?, category_id = ?, updated_at = ? where id = ?',
+                [f.name, f.cents, f.notes, f.url, f.potId, f.currency, f.categoryId, this.db.now(), id]);
             return this.response(this.row(id));
         });
     }
@@ -105,7 +106,7 @@ export class Wishes {
             const main = this.catalog.mainCurrency();
             if ((account.currency ?? main) !== (item.currency ?? main)) throw badRequest('A conta precisa estar na mesma moeda do item.');
             if (body.paymentMethodId != null) this.catalog.method(body.paymentMethodId);
-            if (body.categoryId != null) this.catalog.category(body.categoryId);
+            this.catalog.requireKind(body.categoryId ?? null, 'EXPENSE');
             const fields = {
                 name: item.name, description: item.notes, amountCents: cents, date, type: 'EXPENSE', status: 'PAID',
                 categoryId: body.categoryId ?? null, accountId: account.id, accountType: account.type,
@@ -114,8 +115,9 @@ export class Wishes {
             // parcelado: o preco e o total; a primeira parcela fica paga e as outras "a pagar" (no cartao, todas ja contam)
             const expenseId = installments > 1 ? this.expenses.insertInstallments(fields)[0] : this.expenses.insert(fields);
             if (body.usePot === true && item.pot_id != null) this.pots.recordPurchase(item.pot_id, cents, date, `Compra: ${item.name}`, item.id);
-            this.db.run("update wish_items set status = 'BOUGHT', real_cents = ?, purchase_date = ?, expense_id = ?, updated_at = ? where id = ?",
-                [cents, date, expenseId, this.db.now(), id]);
+            // a categoria escolhida na compra passa a ser a do item
+            this.db.run("update wish_items set status = 'BOUGHT', real_cents = ?, purchase_date = ?, expense_id = ?, category_id = ?, updated_at = ? where id = ?",
+                [cents, date, expenseId, body.categoryId ?? item.category_id, this.db.now(), id]);
             return this.response(this.row(id));
         });
     }
@@ -138,12 +140,12 @@ export class Wishes {
             }
             const account = this.catalog.account(first.account_id);
             const f = this.validate({...body, name: body.name && String(body.name).trim() ? body.name : expense.name,
-                currency: account.currency ?? this.catalog.mainCurrency()});
+                currency: account.currency ?? this.catalog.mainCurrency(), categoryId: first.category_id});
             const real = group.reduce((sum, e) => sum + e.amount_cents, 0);
             const {lastId} = this.db.run(`insert into wish_items (uuid, name, estimated_cents, notes, url, status, pot_id, currency,
-                                              real_cents, purchase_date, expense_id, created_at, updated_at)
-                                          values (?, ?, ?, ?, ?, 'BOUGHT', ?, ?, ?, ?, ?, ?, ?)`,
-                [this.db.newId(), f.name, f.cents, f.notes, f.url, f.potId, f.currency, real, first.date, first.id,
+                                              category_id, real_cents, purchase_date, expense_id, created_at, updated_at)
+                                          values (?, ?, ?, ?, ?, 'BOUGHT', ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [this.db.newId(), f.name, f.cents, f.notes, f.url, f.potId, f.currency, f.categoryId, real, first.date, first.id,
                     isoDate(this.db.clock()), this.db.now()]);
             return this.response(this.row(lastId));
         });
@@ -165,7 +167,10 @@ export class Wishes {
             const pot = this.pots.response(this.pots.row(body.potId));
             if (pot.currency !== (currency ?? this.catalog.mainCurrency())) throw badRequest('A caixinha precisa estar na mesma moeda do item.');
         }
+        if (body.categoryId != null && this.catalog.category(body.categoryId).kind !== 'EXPENSE') {
+            throw badRequest('Esta categoria é de receita; escolha uma categoria de despesa.');
+        }
         const text = v => (v == null || !String(v).trim() ? null : String(v).trim());
-        return {name, cents: price == null ? null : toCents(price), notes: text(body.notes), url: text(body.url), potId: body.potId ?? null, currency};
+        return {name, cents: price == null ? null : toCents(price), notes: text(body.notes), url: text(body.url), potId: body.potId ?? null, currency, categoryId: body.categoryId ?? null};
     }
 }

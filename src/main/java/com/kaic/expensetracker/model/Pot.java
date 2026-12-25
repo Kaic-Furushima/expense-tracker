@@ -14,7 +14,7 @@ import java.time.YearMonth;
 @Table(name = "pots")
 @Getter
 @Setter
-public class Pot extends SyncEntity {
+public class Pot extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -128,6 +128,7 @@ export class Catalog {
             this.db.run('update categories set parent_id = null, updated_at = ? where parent_id = ?', [now, id]);
             this.db.run('update expenses set category_id = null, updated_at = ? where category_id = ?', [now, id]);
             this.db.run('update recurring_payments set category_id = null, updated_at = ? where category_id = ?', [now, id]);
+            this.db.run('update wish_items set category_id = null, updated_at = ? where category_id = ?', [now, id]);
             this.db.run('delete from budgets where category_id = ?', [id]);
             this.db.run('delete from categories where id = ?', [id]);
         });
@@ -206,7 +207,8 @@ export class Catalog {
             initialBalance: fromCents(row.initial_cents), archived: !!row.archived,
             parentId: row.parent_id, parentName: parentName ?? null,
             balance: fromCents(balanceCents), closingDay: row.closing_day, dueDay: row.due_day, saved: !!row.saved,
-            currency: row.currency ?? this.mainCurrency()
+            currency: row.currency ?? this.mainCurrency(),
+            overdraftLimit: row.overdraft_cents == null ? null : fromCents(row.overdraft_cents)
         };
     }
 
@@ -250,10 +252,10 @@ export class Catalog {
     createAccount(body) {
         const fields = this.accountFields(body, null);
         if (this.db.get('select 1 from accounts where name = ?', [fields.name])) throw conflict('Já existe uma conta com esse nome.');
-        const {lastId} = this.db.run(`insert into accounts (uuid, name, type, color, icon, initial_cents, archived, parent_id, closing_day, due_day, saved, currency, updated_at)
-                                      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        const {lastId} = this.db.run(`insert into accounts (uuid, name, type, color, icon, initial_cents, archived, parent_id, closing_day, due_day, saved, currency, overdraft_cents, updated_at)
+                                      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [this.db.newId(), fields.name, fields.type, fields.color, fields.icon, fields.initialCents, fields.archived ? 1 : 0,
-                fields.parentId, fields.closingDay, fields.dueDay, fields.saved ? 1 : 0, fields.currency, this.db.now()]);
+                fields.parentId, fields.closingDay, fields.dueDay, fields.saved ? 1 : 0, fields.currency, fields.overdraftCents, this.db.now()]);
         return this.accountWithBalance(lastId);
     }
 
@@ -268,9 +270,9 @@ export class Catalog {
             if (current.parent_id == null && this.activeTopLevelCount() <= 1) throw conflict('Mantenha pelo menos uma conta ativa.');
         }
         this.db.run(`update accounts set name = ?, type = ?, color = ?, icon = ?, initial_cents = ?, archived = ?, parent_id = ?,
-                     closing_day = ?, due_day = ?, saved = ?, currency = ?, updated_at = ? where id = ?`,
+                     closing_day = ?, due_day = ?, saved = ?, currency = ?, overdraft_cents = ?, updated_at = ? where id = ?`,
             [fields.name, fields.type, fields.color, fields.icon, fields.initialCents, fields.archived ? 1 : 0, fields.parentId,
-                fields.closingDay, fields.dueDay, fields.saved ? 1 : 0, fields.currency, this.db.now(), id]);
+                fields.closingDay, fields.dueDay, fields.saved ? 1 : 0, fields.currency, fields.overdraftCents, this.db.now(), id]);
         return this.accountWithBalance(id);
     }
 
@@ -320,6 +322,14 @@ export class Catalog {
         const initial = body.initialBalance == null || body.initialBalance === '' ? 0 : Number(body.initialBalance);
         if (Number.isNaN(initial) || initial < -999999999.99) throw invalid({initialBalance: 'O saldo inicial é baixo demais.'});
         if (initial > 999999999.99) throw invalid({initialBalance: 'O saldo inicial é alto demais.'});
+        // nao enviado (cliente antigo): fica como estava; enviado como zero ou vazio: sem limite
+        let overdraftCents = current?.overdraft_cents ?? null;
+        if (body.overdraftLimit !== undefined && body.overdraftLimit !== null) {
+            const limit = body.overdraftLimit === '' ? 0 : Number(body.overdraftLimit);
+            if (Number.isNaN(limit) || limit < 0) throw invalid({overdraftLimit: 'O limite não pode ser negativo.'});
+            if (limit > 999999999.99) throw invalid({overdraftLimit: 'O limite é alto demais.'});
+            overdraftCents = limit === 0 ? null : toCents(limit);
+        }
         const type = body.type ?? 'CHECKING';
         if (!['CHECKING', 'SAVINGS', 'WALLET', 'CREDIT_CARD', 'INVESTMENT'].includes(type)) throw badRequest(`Tipo de conta inválido: ${type}`);
         const card = type === 'CREDIT_CARD';
@@ -332,6 +342,7 @@ export class Catalog {
             color: body.color && HEX_COLOR.test(body.color) ? body.color : '#64B5F6',
             icon: body.icon && String(body.icon).trim() ? String(body.icon).trim() : null,
             initialCents: toCents(initial),
+            overdraftCents,
             archived: body.archived === true,
             // nao enviado (cliente antigo): a conta continua como estava
             saved: body.saved === undefined || body.saved === null ? !!current?.saved : body.saved === true,

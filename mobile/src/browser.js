@@ -7,8 +7,6 @@ import {installNativeBack} from './native-back.js';
 import {installNativeNotifications} from './native-notifications.js';
 import {installNativeWidgets} from './native-widgets.js';
 import {MAIN, Profiles} from './profiles.js';
-import {SyncService} from './sync/service.js';
-import {createSyncHttp} from './sync/sync-http.js';
 import {createRestoreHttp} from './restore-http.js';
 
 // Roda no WebView do aplicativo (ou em qualquer navegador): troca o servidor Java pela API local. O front-end
@@ -17,15 +15,14 @@ import {createRestoreHttp} from './restore-http.js';
 /** O front-end consulta isto (antes de a API local terminar de abrir) para trocar textos que so valem no PC. */
 window.localApp = true;
 
-const STATIC_PREFIXES = ['/js/', '/css/', '/icons/', '/sync/'];
-const STATIC_FILES = ['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/flavor.json', '/hub.json', '/debug.json'];
+const STATIC_PREFIXES = ['/js/', '/css/', '/icons/'];
+const STATIC_FILES = ['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/debug.json'];
 
 const IDB_NAME = 'expense-tracker';
 const IDB_VERSION = 2;
 const KV = 'kv';
 const BACKUPS = 'backups';
 const SAVE_DELAY_MS = 400;
-const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const AUTO_BACKUP_CHECK_MS = 60 * 60 * 1000;
 
 function openIdb() {
@@ -52,6 +49,7 @@ function idbWrite(idb, store, work) {
     return new Promise((resolve, reject) => {
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('Gravação cancelada')); // ex.: aparelho sem espaco
     });
 }
 
@@ -88,14 +86,11 @@ function scopedBackupStore(base, id) {
 }
 
 async function start() {
-    // a versao "sync" do APK traz flavor.json com sync:true; a "offline" nem tem permissao de internet
-    // servidor de sync padrao do build (mobile/sync-hub.json, copiado para hub.json); vazio = so "meu proprio projeto"
-    const central = await window.fetch('/hub.json').then(r => (r.ok ? r.json() : null)).catch(() => null);
-    const syncFlavor = await window.fetch('/flavor.json').then(r => (r.ok ? r.json() : null)).then(j => j?.sync === true).catch(() => false);
     // so o APK de debug traz debug.json: libera ferramentas de teste (ex.: dados de exemplo) que a versao final nao mostra
     window.debugBuild = await window.fetch('/debug.json').then(r => (r.ok ? r.json() : null)).then(j => j?.debug === true).catch(() => false);
     const SQL = await initSqlJs({locateFile: file => `/js/${file}`});
     const idb = await openIdb();
+    await kvDelete(idb, 'sync-config').catch(() => {}); // conexao do sync das versoes antigas (tinha senhas)
     const backupBase = idbBackupStore(idb);
     // pasta de backups escolhida pela pessoa (fora do app); vale para todos os perfis. null no navegador comum.
     const backupFolder = createNativeBackupFolder({
@@ -108,17 +103,26 @@ async function start() {
         const stored = await kvGet(idb, dbKey(id));
         let timer = null;
         let exporter = null;
+        let writing = Promise.resolve();
+        /** Termina quando tudo esta gravado; se nao der, falha e o que faltou continua na fila para a proxima vez. */
         const writeNow = () => {
             clearTimeout(timer);
             timer = null;
-            if (!exporter) return Promise.resolve();
-            const data = exporter();
+            if (!exporter) return writing;
+            const exportFn = exporter;
+            const data = exportFn();
             exporter = null;
-            return idbWrite(idb, KV, s => s.put(data, dbKey(id))).catch(e => console.error('Não foi possível gravar o banco', e));
+            writing = idbWrite(idb, KV, s => s.put(data, dbKey(id))).catch(e => {
+                exporter ??= exportFn;
+                writing = Promise.resolve();
+                console.error('Não foi possível gravar o banco', e);
+                throw e;
+            });
+            return writing;
         };
         const persist = exportFn => {
             exporter = exportFn;
-            if (timer == null) timer = setTimeout(writeNow, SAVE_DELAY_MS);
+            if (timer == null) timer = setTimeout(() => writeNow().catch(() => {}), SAVE_DELAY_MS);
         };
         const api = createApi(stored ? new SQL.Database(new Uint8Array(stored)) : new SQL.Database(), {persist, languageStore});
         return {
@@ -128,7 +132,7 @@ async function start() {
                 folder: backupFolder, folderPrefix: id === MAIN ? '' : `${id}_`
             }),
             reportsHttp: createReportsHttp({reports: api.services.reports}),
-            close() { writeNow(); api.db.close(); }
+            close() { writeNow().catch(() => {}); api.db.close(); }
         };
     }
 
@@ -148,16 +152,12 @@ async function start() {
         openRuntime
     }).init();
 
-    // a conexao do sync e da pessoa (nao de um perfil): fica fora dos bancos e dos backups
-    const sync = await new SyncService({
-        store: {get: () => kvGet(idb, 'sync-config'), set: value => kvPut(idb, 'sync-config', value)},
-        profiles, available: syncFlavor, central
-    }).init();
-    const restoreHttp = createRestoreHttp({profiles, sync, backupsFor: (id, runtime) => runtime.backups});
+    const restoreHttp = createRestoreHttp({profiles, backupsFor: (id, runtime) => runtime.backups});
 
-    addEventListener('pagehide', () => profiles.runtime.flush());
+    const flushAll = () => profiles.flushAll().catch(() => {}); // o erro ja foi registrado
+    addEventListener('pagehide', flushAll);
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') profiles.runtime.flush();
+        if (document.visibilityState === 'hidden') flushAll();
     });
 
     const autoBackup = () => {
@@ -167,12 +167,6 @@ async function start() {
     autoBackup();
     setInterval(autoBackup, AUTO_BACKUP_CHECK_MS);
 
-    // sincronizacao automatica (so na versao com sync e com a conexao feita): ao abrir, ao voltar ao app e de tempos em tempos
-    const syncMaybe = () => sync.maybeSync();
-    syncMaybe();
-    setInterval(syncMaybe, SYNC_INTERVAL_MS);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncMaybe(); });
-
     window.expenseTrackerLocal = {
         profiles,
         get api() { return profiles.runtime.api; },
@@ -181,7 +175,7 @@ async function start() {
     };
     installNativeNotifications(() => profiles.runtime.api); // so no Android: avisos agendados (do perfil em uso)
     installNativeWidgets({getApi: () => profiles.runtime.api}); // so no Android: widgets da tela inicial
-    return {profiles, sync, restoreHttp};
+    return {profiles, restoreHttp};
 }
 
 installNativeFiles();
@@ -229,7 +223,7 @@ window.fetch = async function (input, init = {}) {
     const url = new URL(request ? request.url : String(input), location.href);
     if (!isLocalCall(url)) return realFetch(input, init);
 
-    const {profiles, sync, restoreHttp} = await ready;
+    const {profiles, restoreHttp} = await ready;
     const method = (init.method || (request && request.method) || 'GET').toUpperCase();
     let body = init.body ?? null;
     if (typeof body === 'string' && body) {
@@ -239,7 +233,6 @@ window.fetch = async function (input, init = {}) {
     try {
         const {api, backups, reportsHttp} = profiles.runtime;
         result = await profiles.handle(method, url.pathname, body)
-            ?? await createSyncHttp(() => sync).handle(method, url.pathname, body)
             ?? await restoreHttp.handle(method, url.pathname, body)
             ?? await backups.handle(method, url.pathname, body)
             ?? await reportsHttp.handle(method, url.pathname, Object.fromEntries(url.searchParams))
@@ -254,8 +247,12 @@ window.fetch = async function (input, init = {}) {
     }
     // Alteracao so e confirmada depois de gravada no aparelho: fechar o app logo em seguida nao perde nada.
     if (method !== 'GET') {
-        await profiles.runtime.flush();
-        if (!url.pathname.startsWith('/api/sync')) sync.notifyChange(); // agenda um sync logo depois de salvar
+        try {
+            await profiles.runtime.flush();
+        } catch (e) {
+            const detail = 'A alteração foi feita, mas ainda não foi gravada no aparelho. Libere espaço antes de fechar o app; não precisa repetir.';
+            result = {status: 507, body: {status: 507, title: detail, detail}};
+        }
         if (window.nativeNotifications) window.nativeNotifications.refreshSoon(); // contas e limites mudaram: reagenda os avisos
         if (window.nativeWidgets) window.nativeWidgets.refreshSoon(); // saldos ou perfil mudaram: atualiza os widgets
     }

@@ -67,6 +67,7 @@ public class PotService {
     /** Lists the pots after adding any automatic contribution that is due. */
     @Transactional
     public List<Pot> findAll() {
+        ScheduleLock.hold();
         sync();
         return pots.findAllByOrderByNameAsc();
     }
@@ -110,6 +111,7 @@ public class PotService {
 
     @Transactional
     public Pot create(Draft draft) {
+        ScheduleLock.hold();
         Pot pot = new Pot();
         apply(pot, draft, true);
         Pot saved = pots.save(pot);
@@ -119,6 +121,7 @@ public class PotService {
 
     @Transactional
     public Pot update(Long id, Draft draft) {
+        ScheduleLock.hold();
         Pot pot = getOrThrow(id);
         apply(pot, draft, false);
         Pot saved = pots.save(pot);
@@ -129,6 +132,7 @@ public class PotService {
     /** Deleting a pot discards its history; wish-list items that pointed to it just lose the link. */
     @Transactional
     public void delete(Long id) {
+        ScheduleLock.hold();
         Pot pot = getOrThrow(id);
         wishItems.detachPot(pot);
         entries.deleteByPot(pot);
@@ -145,6 +149,7 @@ public class PotService {
 
     @Transactional
     public PotEntry withdraw(Long potId, BigDecimal amount, LocalDate date, String note) {
+        ScheduleLock.hold();
         requirePositive(amount);
         Pot pot = getOrThrow(potId);
         requireOwnBalance(pot);
@@ -169,6 +174,7 @@ public class PotService {
     /** Used by the wish list when an item is paid with the pot. */
     @Transactional
     public PotEntry recordPurchase(Pot pot, BigDecimal price, LocalDate date, String note, Long wishItemId) {
+        ScheduleLock.hold();
         requireOwnBalance(pot);
         if (balanceOf(pot).compareTo(price) < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Saldo da caixinha insuficiente.");
@@ -178,8 +184,9 @@ public class PotService {
 
     /** Adds the automatic monthly contribution of every fixed pot for each month that does not have one yet. */
     @Transactional
-    public synchronized void sync() {
-        YearMonth now = YearMonth.now();
+    public void sync() {
+        ScheduleLock.hold();
+        YearMonth now = YearMonth.now(clock);
         for (Pot pot : pots.findByActiveTrue()) {
             if (pot.getMode() != PotMode.FIXED || pot.getMonthlyAmount() == null || pot.getMonthlyAmount().signum() <= 0
                     || isMirrored(pot)) { // a pot that shows its account's balance has no contribution of its own
@@ -222,7 +229,7 @@ public class PotService {
         if (d.goal() != null && d.goal().signum() <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A meta deve ser maior que zero.");
         }
-        YearMonth start = d.startMonth() == null || d.startMonth().isBlank() ? YearMonth.now() : parseMonth(d.startMonth());
+        YearMonth start = d.startMonth() == null || d.startMonth().isBlank() ? YearMonth.now(clock) : parseMonth(d.startMonth());
         pot.setName(name);
         pot.setColor(d.color() == null || !d.color().matches("#[0-9a-fA-F]{6}") ? "#81C784" : d.color());
         pot.setIcon(d.icon() == null || d.icon().isBlank() ? null : d.icon().trim());

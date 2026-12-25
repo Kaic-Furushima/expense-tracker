@@ -14,7 +14,8 @@ export function isoDateTime(date) {
     return `${isoDate(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, '0')}`;
 }
 
-export const isIsoDate = text => typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text));
+export const isIsoDate = text => typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text))
+    && Number(text.slice(8, 10)) <= new Date(Number(text.slice(0, 4)), Number(text.slice(5, 7)), 0).getDate(); // 31 de fevereiro nao existe
 export const isYearMonth = text => typeof text === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(text);
 
 export function monthOf(isoDay) {

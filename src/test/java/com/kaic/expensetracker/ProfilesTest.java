@@ -2,6 +2,7 @@ package com.kaic.expensetracker;
 
 import com.kaic.expensetracker.model.Expense;
 import com.kaic.expensetracker.profile.ProfileContext;
+import com.kaic.expensetracker.profile.ProfileDataSource;
 import com.kaic.expensetracker.profile.ProfileFilter;
 import com.kaic.expensetracker.profile.ProfileService;
 import com.kaic.expensetracker.service.AccountService;
@@ -131,7 +132,6 @@ class ProfilesTest {
         ProfileService.Profile other = profiles.create("Temporário");
         java.nio.file.Path folder = profiles.folderOf(other.id());
         assertTrue(java.nio.file.Files.isDirectory(folder));
-        String syncId = profiles.syncIdOf(other.id());
 
         profiles.remove(other.id());
 
@@ -149,8 +149,6 @@ class ProfilesTest {
         assertFalse(profiles.existsAny(other.id()));
         assertFalse(java.nio.file.Files.isDirectory(folder), "the original folder moved away");
         assertTrue(java.nio.file.Files.isDirectory(folder.resolveSibling(".")), "but it stays inside profiles/");
-        assertTrue(profiles.purged().stream().anyMatch(x -> x.syncId().equals(syncId)), "the sync will tell the other devices");
-        profiles.forgetPurged(syncId);
     }
 
     @Test
@@ -166,7 +164,7 @@ class ProfilesTest {
         assertTrue(profiles.exists(first.id()));
         assertTrue(profiles.trashed().isEmpty());
         assertEquals(404, status(() -> profiles.restore(first.id())), "no longer in the trash");
-        assertNotEquals(profiles.syncIdOf(first.id()), profiles.syncIdOf(second.id()));
+        assertNotEquals(first.id(), second.id());
     }
 
     @Test
@@ -180,11 +178,20 @@ class ProfilesTest {
     }
 
     @Test
-    void theSyncIdentityOfTheMainProfileIsAlwaysDefault() {
-        assertEquals("default", profiles.syncIdOf(ProfileContext.MAIN));
-        ProfileService.Profile other = profiles.create("Outro");
-        assertTrue(profiles.registry().stream().anyMatch(r -> r.id().equals(other.id()) && r.syncId().equals(profiles.syncIdOf(other.id()))));
-        assertNull(profiles.registry().stream().filter(r -> r.id().equals(other.id())).findFirst().orElseThrow().trashedAt());
+    void whatTheOldSyncLeftBehindIsErasedAndTheProfilesStay(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Files.writeString(dir.resolve("sync.json"), "{\"password\":\"x\"}");
+        java.nio.file.Files.writeString(dir.resolve("profiles.properties"),
+                "ids=abc\nname.abc=Casa\nlanguage=en\nsync.abc=1\nupdated.abc=2\nsent.main=3\npurged=z@1\n");
+        ProfileDataSource source = org.mockito.Mockito.mock(ProfileDataSource.class);
+        org.mockito.Mockito.when(source.folderOf(ProfileContext.MAIN)).thenReturn(dir);
+
+        ProfileService old = new ProfileService(source);
+
+        assertFalse(java.nio.file.Files.exists(dir.resolve("sync.json")), "it had passwords");
+        assertEquals(List.of("Principal", "Casa"), old.list().stream().map(ProfileService.Profile::name).toList());
+        assertEquals("en", old.language());
+        String text = java.nio.file.Files.readString(dir.resolve("profiles.properties"));
+        for (String gone : List.of("sync.", "updated.", "sent.", "purged")) assertFalse(text.contains(gone), gone);
     }
 
     @Test

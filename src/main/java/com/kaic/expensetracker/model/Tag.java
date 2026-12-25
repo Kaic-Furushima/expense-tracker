@@ -11,7 +11,7 @@ import java.util.Objects;
 @Table(name = "tags")
 @Getter
 @Setter
-public class Tag extends SyncEntity {
+public class Tag extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

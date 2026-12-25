@@ -15,7 +15,6 @@ Tracking of expenses, income and budgets. Runs on **PC (Windows)** and on **mobi
 - Capacitor 8 (Android)
 - sql.js (SQLite)
 - pdf-lib, fflate
-- Supabase (Postgres, optional) and Web Crypto / AES-GCM for the PC ⇄ phone sync
 - JUnit, `node --test`
 
 ## How to run and build
@@ -41,11 +40,10 @@ cd mobile
 npm install
 npm run serve          :: tests in the browser (http://localhost:5173), no Android needed
 npm run android:open   :: bundles the app and opens the project in Android Studio (▶ Run)
-npm run android:apk:offline :: builds the offline APK (android\app\build\outputs\apk\offline\debug\)
-npm run android:apk:sync    :: builds the APK with sync (android\app\build\outputs\apk\sync\debug\)
+npm run android:apk    :: builds the APK (android\app\build\outputs\apk\debug\)
 ```
 
-There are two builds (Android *flavors*): **offline** (no internet permission at all, nothing leaves the phone) and **sync** (same app plus the PC ⇄ phone sync below; installs next to the offline one, with its own data). `npm run android:apk` is the offline one.
+The app has no internet permission at all: nothing leaves the phone. To move data between the PC and the phone, use a backup file (More → Backup and restore); each one opens the other's.
 
 After changing the front-end or `mobile/src`, run `npm run sync` before running again.
 

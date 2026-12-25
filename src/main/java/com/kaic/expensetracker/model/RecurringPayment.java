@@ -14,7 +14,7 @@ import java.time.YearMonth;
 @Table(name = "recurring_payments")
 @Getter
 @Setter
-public class RecurringPayment extends SyncEntity {
+public class RecurringPayment extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -35,7 +35,7 @@ public class RecurringPayment extends SyncEntity {
     @Column(name = "variable_amount", nullable = false)
     private boolean variableAmount;
 
-    /** Paid by itself on the due date (never for variable amounts). Null in rows synced from older versions: off. */
+    /** Paid by itself on the due date (never for variable amounts). Null in rows from older versions: off. */
     @Column(name = "auto_pay")
     private Boolean autoPay = false;
 
@@ -65,7 +65,7 @@ public class RecurringPayment extends SyncEntity {
     @Column(name = "end_month", length = 7)
     private String endMonth;
 
-    /** Repeats every this many months (1 = monthly). Null in rows synced from older versions: 1. */
+    /** Repeats every this many months (1 = monthly). Null in rows from older versions: 1. */
     @Column(name = "every_months")
     private Integer everyMonths = 1;
 

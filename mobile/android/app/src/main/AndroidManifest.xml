@@ -70,5 +70,6 @@
         </provider>
     </application>
 
-    <!-- A permissão de internet fica por conta de cada flavor (src/offline e src/sync). -->
+    <!-- O app funciona todo no aparelho, sem acesso a internet (tools:node tira também o que alguma biblioteca acrescente). -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 </manifest>

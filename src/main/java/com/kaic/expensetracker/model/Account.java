@@ -14,7 +14,7 @@ import java.math.BigDecimal;
 @Table(name = "accounts")
 @Getter
 @Setter
-public class Account extends SyncEntity {
+public class Account extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -60,6 +60,10 @@ public class Account extends SyncEntity {
     /** ISO code of the account's currency; null means the app's main currency (it follows the setting). */
     @Column(length = 3)
     private String currency;
+
+    /** Overdraft (cheque especial) limit: how far below zero the account may go; null when none was informed. */
+    @Column(name = "overdraft_limit", precision = 15, scale = 2)
+    private BigDecimal overdraftLimit;
 
     /** Archived accounts keep their history but are not offered for new transactions. */
     @Column(nullable = false)

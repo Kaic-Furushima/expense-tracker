@@ -10,7 +10,7 @@ import lombok.Setter;
 @Table(name = "payment_methods")
 @Getter
 @Setter
-public class PaymentMethod extends SyncEntity {
+public class PaymentMethod extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

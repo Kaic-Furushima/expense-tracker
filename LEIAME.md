@@ -15,7 +15,6 @@ Controle de gastos, receitas e orçamentos. Roda no **PC (Windows)** e no **celu
 - Capacitor 8 (Android)
 - sql.js (SQLite)
 - pdf-lib, fflate
-- Supabase (Postgres, opcional) e Web Crypto / AES-GCM para a sincronização PC ⇄ celular
 - JUnit, `node --test`
 
 ## Como rodar e gerar
@@ -41,11 +40,10 @@ cd mobile
 npm install
 npm run serve          :: testa no navegador (http://localhost:5173), sem Android
 npm run android:open   :: empacota e abre o projeto no Android Studio (▶ Run)
-npm run android:apk:offline :: gera o APK offline (android\app\build\outputs\apk\offline\debug\)
-npm run android:apk:sync    :: gera o APK com sincronização (android\app\build\outputs\apk\sync\debug\)
+npm run android:apk    :: gera o APK (android\app\build\outputs\apk\debug\)
 ```
 
-Há dois builds (*flavors* do Android): **offline** (sem permissão de internet, nada sai do celular) e **sync** (o mesmo app mais a sincronização PC ⇄ celular abaixo; instala ao lado do offline, com dados próprios). `npm run android:apk` gera o offline.
+O app não tem permissão de internet: nada sai do celular. Para levar dados entre o PC e o celular, use um arquivo de backup (Mais → Backup e restauração); um abre o do outro.
 
 Depois de mudar o front-end ou `mobile/src`, rode `npm run sync` antes de executar de novo.
 

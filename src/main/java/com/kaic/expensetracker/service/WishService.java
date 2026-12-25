@@ -1,5 +1,6 @@
 package com.kaic.expensetracker.service;
 
+import com.kaic.expensetracker.model.Category;
 import com.kaic.expensetracker.model.Expense;
 import com.kaic.expensetracker.model.TransactionType;
 import com.kaic.expensetracker.model.WishItem;
@@ -47,7 +48,12 @@ public class WishService {
         this.categoryService = categoryService;
     }
 
-    public record Draft(String name, BigDecimal estimatedPrice, String notes, String url, Long potId, String currency) {
+    public record Draft(String name, BigDecimal estimatedPrice, String notes, String url, Long potId, String currency,
+                        Long categoryId) {
+
+        public Draft(String name, BigDecimal estimatedPrice, String notes, String url, Long potId, String currency) {
+            this(name, estimatedPrice, notes, url, potId, currency, null);
+        }
 
         public Draft(String name, BigDecimal estimatedPrice, String notes, String url, Long potId) {
             this(name, estimatedPrice, notes, url, potId, null);
@@ -122,6 +128,7 @@ public class WishService {
 
     @Transactional
     public WishItem buy(Long id, Purchase purchase) {
+        ScheduleLock.hold(); // a double click must not buy it twice
         WishItem item = getOrThrow(id);
         if (item.getStatus() == WishStatus.BOUGHT) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este item já foi comprado.");
@@ -147,6 +154,7 @@ public class WishService {
         expense.setAccount(accountService.getOrThrow(purchase.accountId()));
         expense.setPaymentMethod(purchase.paymentMethodId() == null ? null : paymentMethodService.getOrThrow(purchase.paymentMethodId()));
         expense.setCategory(purchase.categoryId() == null ? null : categoryService.getOrThrow(purchase.categoryId()));
+        categoryService.requireKind(expense.getCategory(), TransactionType.EXPENSE);
         // Parcelado: o preço é o total; a primeira parcela fica paga e as outras "a pagar" (no cartão, todas já contam)
         Expense saved = purchase.installments() > 1
                 ? expenseService.saveInstallments(expense, purchase.installments()).get(0)
@@ -154,6 +162,10 @@ public class WishService {
 
         if (purchase.usePot() && item.getPot() != null) {
             potService.recordPurchase(item.getPot(), price, date, "Compra: " + item.getName(), item.getId());
+        }
+        // the category picked for the purchase is the one that counts from now on
+        if (expense.getCategory() != null) {
+            item.setCategory(expense.getCategory());
         }
         item.setStatus(WishStatus.BOUGHT);
         item.setRealPrice(price);
@@ -183,7 +195,8 @@ public class WishService {
         String currency = accountService.currencyOf(first.getAccount());
         String name = draft.name() == null || draft.name().isBlank() ? expense.getName() : draft.name();
         WishItem item = new WishItem();
-        apply(item, new Draft(name, draft.estimatedPrice(), draft.notes(), draft.url(), draft.potId(), currency));
+        Long categoryId = first.getCategory() == null ? null : first.getCategory().getId();
+        apply(item, new Draft(name, draft.estimatedPrice(), draft.notes(), draft.url(), draft.potId(), currency, categoryId));
         item.setStatus(WishStatus.BOUGHT);
         item.setRealPrice(group.stream().map(Expense::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
         item.setPurchaseDate(first.getDate());
@@ -212,6 +225,9 @@ public class WishService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Moeda não suportada.");
             }
         }
+        Category category = d.categoryId() == null ? null : categoryService.getOrThrow(d.categoryId());
+        categoryService.requireKind(category, TransactionType.EXPENSE);
+        item.setCategory(category);
         item.setPot(d.potId() == null ? null : potService.getOrThrow(d.potId()));
         if (item.getPot() != null && !potService.currencyOf(item.getPot()).equals(currencyOf(item))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A caixinha precisa estar na mesma moeda do item.");

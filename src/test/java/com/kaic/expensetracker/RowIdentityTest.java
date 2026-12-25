@@ -20,9 +20,9 @@ import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** What the synchronization relies on: a stable uuid per row, a fresh updated_at on every change, tombstones. */
+/** Every row keeps a stable uuid and gets a fresh updated_at on every change. */
 @SpringBootTest
-class SyncIdentityTest {
+class RowIdentityTest {
 
     @Autowired private CategoryService categories;
     @Autowired private ExpenseService expenses;
@@ -39,7 +39,7 @@ class SyncIdentityTest {
 
     private Expense spend(Category category) {
         Expense e = new Expense();
-        e.setName("Gasto sync");
+        e.setName("Gasto");
         e.setAmount(new BigDecimal("10.00"));
         e.setDate(LocalDate.of(2030, 6, 1));
         e.setType(TransactionType.EXPENSE);
@@ -50,7 +50,7 @@ class SyncIdentityTest {
 
     @Test
     void newRowsGetAUuidThatNeverChanges() {
-        Category c = categories.create("Sync uuid " + System.nanoTime(), null, null);
+        Category c = categories.create("Uuid " + System.nanoTime(), null, null);
         String uuid = c.getUuid();
         assertNotNull(uuid);
         assertEquals(36, uuid.length());
@@ -62,19 +62,8 @@ class SyncIdentityTest {
     }
 
     @Test
-    void deletingForGoodLeavesATombstone() {
-        Category c = categories.create("Sync lapide " + System.nanoTime(), null, null);
-        String uuid = c.getUuid();
-
-        categories.delete(c.getId());
-
-        assertEquals(1, jdbc.queryForObject(
-                "select count(*) from sync_tombstones where table_name = 'categories' and uuid = ?", Integer.class, uuid));
-    }
-
-    @Test
     void deletingACategoryTouchesTheTransactionsItDetached() throws Exception {
-        Category c = categories.create("Sync detach " + System.nanoTime(), null, null);
+        Category c = categories.create("Detach " + System.nanoTime(), null, null);
         Expense e = spend(c);
         LocalDateTime before = jdbc.queryForObject("select updated_at from expenses where id = ?", LocalDateTime.class, e.getId());
         Thread.sleep(20);
@@ -82,7 +71,7 @@ class SyncIdentityTest {
         categories.delete(c.getId());
 
         LocalDateTime after = jdbc.queryForObject("select updated_at from expenses where id = ?", LocalDateTime.class, e.getId());
-        assertTrue(after.isAfter(before), "a categoria saiu do lançamento: o sync precisa enxergar a mudança");
+        assertTrue(after.isAfter(before), "a categoria saiu do lançamento: ele mudou");
     }
 
     @Test

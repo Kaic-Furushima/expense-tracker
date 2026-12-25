@@ -224,7 +224,6 @@ async function renderBackupPage() {
 function openRestoreSheet(source, label) {
     const profiles = state.profiles.profiles;
     const current = state.profiles.current;
-    const syncOn = !!(state.sync && state.sync.configured);
     const sheet = openSheet(`<h2>Restaurar backup</h2>
         <p class="small muted sheet-sub">${esc(label)}</p>
         <div class="list" role="radiogroup" aria-label="Onde restaurar">
@@ -237,7 +236,6 @@ function openRestoreSheet(source, label) {
             <input id="rs-new" maxlength="40" autocomplete="off" placeholder="Ex.: Recuperado"></div>
         <div id="rs-over" class="stack-tight">
             <p class="small" style="color:var(--warn);margin:0">Não dá para desfazer: o perfil será substituído pelo backup.</p>
-            ${syncOn ? '<p class="small" style="color:var(--warn);margin:0">Com o sync ligado, o backup também substitui a nuvem e os outros aparelhos.</p>' : ''}
             <label class="switch-row"><input type="checkbox" id="rs-backup" checked>
                 <span><strong>Fazer um backup deste perfil antes de sobrescrever</strong>${info(`Fica guardado em Backup e restauração, para você poder voltar.`)}</span></label>
         </div>
@@ -270,7 +268,6 @@ function openRestoreSheet(source, label) {
             if (result.created) toast(`Perfil “${target ? target.name : name}” criado com o backup`);
             else if (result.profileId === state.profiles.current) toast('Backup restaurado');
             else toast(`Backup restaurado em “${target ? target.name : ''}”`);
-            if (result.syncError) toast(`Restaurado, mas a nuvem não foi atualizada agora: ${result.syncError}`);
             await loadAll();
         } catch (e) {
             toast(e.message);
@@ -302,160 +299,6 @@ function openBackupSheet(backup) {
     $('#b-del', sheet).onclick = async () => {
         if (!await confirmDialog('Excluir este backup? Isso não afeta seus dados atuais.', {okLabel: 'Excluir'})) return;
         run(() => api(`/backups/${backup.name}`, {method: 'DELETE'}), 'Backup excluído').then(() => renderBackupPage());
-    };
-}
-
-/* ---------- Sync (PC <-> phone, through the user's own Supabase project) ---------- */
-function syncWhen(ms) {
-    if (!ms) return 'ainda não sincronizou';
-    const d = new Date(ms);
-    return `${d.toLocaleDateString()} às ${d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`;
-}
-
-/** Copies the SQL that prepares a Supabase project (served with the app, so it works offline and on the phone too). */
-async function copySyncScript() {
-    let text;
-    try {
-        const res = await fetch('/sync/supabase-hub.sql');
-        if (!res.ok) throw new Error(String(res.status));
-        text = await res.text();
-    } catch (e) { toast('Não foi possível ler o script.'); return; }
-    try {
-        await navigator.clipboard.writeText(text);
-    } catch (e) {
-        const box = document.createElement('textarea');
-        box.value = text;
-        box.style.cssText = 'position:fixed;opacity:0';
-        document.body.appendChild(box);
-        box.select();
-        let ok = false;
-        try { ok = document.execCommand('copy'); } catch (err) { /* sem permissão */ }
-        box.remove();
-        if (!ok) { toast('Não foi possível copiar. Abra /sync/supabase-hub.sql e copie o texto.'); return; }
-    }
-    toast('Script copiado. Cole no SQL Editor do Supabase.');
-}
-
-function syncTutorial(central, open) {
-    const own = `<ol class="small tutorial">
-        <li>Crie uma conta grátis e um projeto no supabase.com.</li>
-        <li>No Supabase, abra SQL Editor › New query, cole o script e clique Run.
-            <div><button type="button" class="btn small" data-copy-sql>Copiar o script</button></div></li>
-        <li>Desative “Confirm email” em Authentication › Sign In / Providers › Email.</li>
-        <li>Em Project Settings › API, copie Project URL e anon public key.</li>
-        <li>Informe e-mail e senha, marque “Criar a conta agora” e defina a senha de sincronização.</li>
-        <li>No outro aparelho, use a mesma URL, chave, e-mail e senhas; não marque “Criar a conta agora”.</li>
-        <li>Depois de criar a conta, desative “Allow new users to sign up” (Authentication › Sign In / Providers).</li>
-    </ol>
-    <p class="small muted">No plano grátis, o projeto pausa após cerca de 7 dias sem uso. Reative em “Restore”.</p>`;
-    const std = `<ol class="small tutorial">
-        <li>No primeiro aparelho, escolha Servidor padrão, informe e-mail e senha e marque “Criar a conta agora”.</li>
-        <li>Defina uma senha de sincronização (8+ caracteres). Ela não pode ser recuperada.</li>
-        <li>Toque em Conectar e sincronizar.</li>
-        <li>No outro aparelho, escolha Servidor padrão, use o mesmo e-mail e senhas e não marque “Criar a conta agora”.</li>
-        <li>Sincroniza ao abrir o app, após salvar e periodicamente.</li>
-    </ol>`;
-    return `<details class="card" ${open ? 'open' : ''}><summary><strong>Como configurar</strong></summary>
-        ${central ? `<h3 class="small" style="margin:.8rem 0 .2rem">Com o servidor padrão</h3>${std}` : ''}
-        <h3 class="small" style="margin:.8rem 0 .2rem">${central ? 'Com o seu próprio projeto Supabase' : 'Com o seu projeto Supabase'}</h3>${own}
-    </details>`;
-}
-
-async function renderSyncPage() {
-    $('#view').innerHTML = `<div class="stack">${pageHeader('Sincronização')}<div class="skeleton"></div></div>`;
-    bindBack();
-    let st;
-    try { st = await api('/api/sync'); state.sync = st; } catch (e) { toast(e.message); return; }
-    const head = pageHeader('Sincronização');
-    if (!st.configured) {
-        const central = !!st.central;
-        $('#view').innerHTML = `<div class="stack">${head}
-            <p class="small muted">Mantém computador e celular iguais. Os dados são cifrados antes do envio.</p>
-            <form class="card stack-tight" id="sync-form" autocomplete="off">
-                ${central ? `<div class="chips" role="radiogroup" aria-label="Servidor">
-                    <button type="button" class="chip active" data-mode="central" role="radio" aria-checked="true">Servidor padrão</button>
-                    <button type="button" class="chip" data-mode="own" role="radio" aria-checked="false">Meu próprio projeto</button></div>
-                    <p class="small muted" id="sy-mode-help" style="margin:0">Servidor do app: entre com e-mail e senha; seus dados ficam cifrados.</p>` : ''}
-                <div id="sy-own" class="stack-tight" ${central ? 'hidden' : ''}>
-                    <div class="field" style="margin:0"><label for="sy-url">Endereço do projeto Supabase</label>
-                        <input id="sy-url" type="url" placeholder="https://xxxx.supabase.co" value="${esc(st.url || '')}"></div>
-                    <div class="field" style="margin:0"><label for="sy-key">Chave pública (anon)</label>
-                        <input id="sy-key" type="text" spellcheck="false"></div>
-                </div>
-                <div class="field" style="margin:0"><label for="sy-email">E-mail da conta</label>
-                    <input id="sy-email" type="email" required value="${esc(st.email || '')}"></div>
-                <div class="field" style="margin:0"><label for="sy-pass">Senha da conta</label>
-                    <input id="sy-pass" type="password" required minlength="6"></div>
-                <label class="switch-row"><input type="checkbox" id="sy-create">
-                    <span><strong>Criar a conta agora</strong>${info(`Marque só no primeiro aparelho; nos outros, entre com a mesma conta.`)}</span></label>
-                <div class="field" style="margin:0"><label for="sy-secret">Senha de sincronização</label>
-                    <input id="sy-secret" type="password" required minlength="8">
-                    <span class="small muted">Use a mesma senha nos dois aparelhos. Sem ela, os dados da nuvem não voltam.</span></div>
-                <button class="btn primary block" type="submit">${ico('repeat')} Conectar e sincronizar</button>
-            </form>
-            ${syncTutorial(central, false)}
-        </div>`;
-        bindBack();
-        let mode = central ? 'central' : 'own';
-        const own = () => { $('#sy-url').required = $('#sy-key').required = mode === 'own'; };
-        own();
-        $$('[data-mode]').forEach(b => b.onclick = () => {
-            mode = b.dataset.mode;
-            $$('[data-mode]').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-checked', String(x === b)); });
-            $('#sy-own').hidden = mode !== 'own';
-            $('#sy-mode-help').textContent = mode === 'own'
-                ? 'Supabase: os dados ficam no seu projeto. Veja “Como configurar”.'
-                : 'Servidor do app: entre com e-mail e senha; seus dados ficam cifrados.';
-            own();
-        });
-        $$('[data-copy-sql]').forEach(b => b.onclick = copySyncScript);
-        $('#sync-form').onsubmit = async ev => {
-            ev.preventDefault();
-            const body = {email: $('#sy-email').value.trim(), password: $('#sy-pass').value, syncPassword: $('#sy-secret').value,
-                createAccount: $('#sy-create').checked, useCentral: mode === 'central'};
-            if (mode === 'own') { body.url = $('#sy-url').value.trim(); body.anonKey = $('#sy-key').value.trim(); }
-            try {
-                state.sync = await busy(() => api('/api/sync', {method: 'PUT', body}), 'Conectando…');
-                if (state.sync.lastError) toast(state.sync.lastError); else { toast('Sincronizado'); await loadAll(); }
-                renderSyncPage();
-            } catch (e) { toast(e.message); }
-        };
-        return;
-    }
-    $('#view').innerHTML = `<div class="stack">${head}
-        <div class="card stack-tight">
-            <div><strong>${esc(st.email)}</strong><div class="small muted">${st.mode === 'central' ? 'Servidor padrão' : esc(st.url)}</div></div>
-            <div class="small">Última sincronização: ${syncWhen(st.lastSyncAt)}</div>
-            ${st.unsent ? `<div class="small muted">${st.unsent} alterações aguardando envio</div>` : ''}
-            ${st.pending ? `<div class="small muted">${st.pending} alterações recebidas esperando outra para poderem entrar</div>` : ''}
-            ${st.skippedAttachments ? `<div class="small muted">${st.skippedAttachments} anexos maiores que 3 MB ficam só neste aparelho</div>` : ''}
-            ${st.lastError ? `<div class="small" style="color:var(--warn)">${esc(st.lastError)}</div>` : ''}
-            <button class="btn primary block" id="sync-now">${ico('repeat')} Sincronizar agora</button>
-        </div>
-        <div class="card stack-tight">
-            <label class="switch-row"><input type="checkbox" id="sync-auto" ${st.autoSync ? 'checked' : ''}>
-                <span><strong>Sincronizar automaticamente</strong>${info(`Sincroniza ao abrir, ao salvar e de tempos em tempos.`)}</span></label>
-        </div>
-        <details class="card"><summary><strong>Conectar outro aparelho</strong></summary>
-            <p class="small">${st.mode === 'central' ? 'No outro aparelho, escolha Servidor padrão e use a mesma conta e senhas, sem marcar “Criar a conta agora”.' : `No outro aparelho, use o mesmo projeto Supabase (${esc(st.url)}), e-mail e senhas; não marque “Criar a conta agora”.`}</p>
-        </details>
-        <button class="btn block" id="sync-off">Desconectar este aparelho</button>
-        <p class="small muted center">Desconectar não apaga nenhum dado, nem deste aparelho nem da nuvem.</p>
-    </div>`;
-    bindBack();
-    $('#sync-now').onclick = async () => {
-        try {
-            state.sync = await busy(() => api('/api/sync/now', {method: 'POST'}), 'Sincronizando…');
-            if (state.sync.lastError) toast(state.sync.lastError); else { toast('Sincronizado'); await loadAll(); }
-            renderSyncPage();
-        } catch (e) { toast(e.message); }
-    };
-    $('#sync-auto').onchange = async e => {
-        try { state.sync = await api('/api/sync/auto', {method: 'PUT', body: {enabled: e.target.checked}}); } catch (err) { toast(err.message); }
-    };
-    $('#sync-off').onclick = async () => {
-        if (!await confirmDialog('Desconectar este aparelho do sync? Os dados permanecem aqui e na nuvem.', {okLabel: 'Desconectar'})) return;
-        try { state.sync = await api('/api/sync', {method: 'DELETE'}); renderSyncPage(); } catch (err) { toast(err.message); }
     };
 }
 

@@ -7,8 +7,8 @@ android {
         applicationId "com.kaic.expensetracker"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "1.2.0"
+        versionCode 4
+        versionName "1.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,23 +16,10 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // offline: sem permissão de internet, dados só no aparelho. sync: com internet e sincronização com o computador.
-    // O sufixo no id permite instalar as duas no mesmo celular (cada uma com os seus dados).
-    flavorDimensions = ["conexao"]
-    productFlavors {
-        offline {
-            dimension = "conexao"
-        }
-        sync {
-            dimension = "conexao"
-            applicationIdSuffix = ".sync"
-            versionNameSuffix = "-sync"
-        }
-    }
-    // Nome do APK: expense-tracker-<flavor>-<tipo>.apk (ex.: expense-tracker-offline-debug.apk)
+    // Nome do APK: expense-tracker-<tipo>.apk (ex.: expense-tracker-debug.apk)
     applicationVariants.all { variant ->
         variant.outputs.all {
-            outputFileName = "expense-tracker-${variant.flavorName}-${variant.buildType.name}.apk"
+            outputFileName = "expense-tracker-${variant.buildType.name}.apk"
         }
     }
     buildTypes {

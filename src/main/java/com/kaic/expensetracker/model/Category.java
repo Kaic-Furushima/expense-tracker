@@ -9,7 +9,7 @@ import lombok.Setter;
 @Table(name = "categories")
 @Getter
 @Setter
-public class Category extends SyncEntity {
+public class Category extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

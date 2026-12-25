@@ -25,7 +25,7 @@ import java.util.Set;
 @SQLRestriction("deleted_at is null")
 @Getter
 @Setter
-public class Expense extends SyncEntity {
+public class Expense extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -93,7 +93,7 @@ public class Expense extends SyncEntity {
 
     /**
      * A "correção de saldo": it moves the account balance to the value the person typed, but it is neither income nor
-     * expense in the month's totals. Nullable on purpose (devices on an older sync version send rows without it).
+     * expense in the month's totals. Nullable on purpose (older backups do not have it).
      */
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)

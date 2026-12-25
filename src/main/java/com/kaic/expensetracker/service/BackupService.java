@@ -42,10 +42,6 @@ public class BackupService {
     private static final int KEEP_AUTOMATIC = 7;
     private static final Duration EVERY_AUTOMATIC = Duration.ofHours(24);
     /** Statements a restore script may not contain: they would run code or reach outside the database. */
-    private static final Pattern FORBIDDEN = Pattern.compile(
-            "^\\s*(create\\s+(or\\s+replace\\s+)?(force\\s+)?(alias|trigger|aggregate|linked\\s+table)|call\\s|runscript|script\\s"
-                    + "|csvwrite|shutdown|set\\s+(trace|file_lock))", Pattern.CASE_INSENSITIVE);
-    private static final Pattern USER_STATEMENT = Pattern.compile("^\\s*(create|alter|drop)\\s+user\\b", Pattern.CASE_INSENSITIVE);
 
     public record BackupInfo(String name, long sizeBytes, Instant createdAt) {
     }
@@ -138,6 +134,7 @@ public class BackupService {
         try {
             Files.writeString(temp, clean, StandardCharsets.UTF_8);
             runScript(temp);
+            profiles.migrateCurrent(); // a backup from an older version is brought up to date
         } catch (RuntimeException | IOException e) {
             log.error("Restauracao falhou; voltando ao estado anterior", e);
             try {
@@ -154,7 +151,6 @@ public class BackupService {
                 // a leftover temp file is harmless
             }
         }
-        profiles.migrateCurrent(); // a backup from an older version is brought up to date
     }
 
     /** The phone's backup (JSON): written in one transaction, so a bad file leaves the data untouched. */
@@ -184,17 +180,11 @@ public class BackupService {
         if (!lower.contains("expenses") || !lower.contains("accounts") || !lower.contains("create")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este arquivo não parece um backup deste aplicativo.");
         }
-        StringBuilder out = new StringBuilder();
-        for (String line : text.split("\\R", -1)) {
-            if (FORBIDDEN.matcher(line).find()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "O arquivo contém comandos não permitidos e não foi restaurado.");
-            }
-            if (!USER_STATEMENT.matcher(line).find()) {
-                out.append(line).append('\n');
-            }
+        try {
+            return BackupScript.clean(text);
+        } catch (BackupScript.NotAllowed e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O arquivo contém comandos não permitidos e não foi restaurado.");
         }
-        return out.toString();
     }
 
     private BackupInfo write(String name) {

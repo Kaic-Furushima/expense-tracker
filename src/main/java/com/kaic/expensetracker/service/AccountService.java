@@ -52,7 +52,13 @@ public class AccountService {
     /** Fields of an account, as typed by the user. */
     public record Draft(String name, AccountType type, String color, String icon, BigDecimal initialBalance,
                         Long parentId, boolean archived, Integer closingDay, Integer dueDay, Boolean saved,
-                        String currency) {
+                        String currency, BigDecimal overdraftLimit) {
+
+        public Draft(String name, AccountType type, String color, String icon, BigDecimal initialBalance,
+                     Long parentId, boolean archived, Integer closingDay, Integer dueDay, Boolean saved,
+                     String currency) {
+            this(name, type, color, icon, initialBalance, parentId, archived, closingDay, dueDay, saved, currency, null);
+        }
 
         public Draft(String name, AccountType type, String color, String icon, BigDecimal initialBalance,
                      Long parentId, boolean archived, Integer closingDay, Integer dueDay, Boolean saved) {
@@ -261,6 +267,13 @@ public class AccountService {
             } else {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Moeda não suportada.");
             }
+        }
+        // not sent (an old client): keep the limit; sent as zero: no limit (stored as null)
+        if (d.overdraftLimit() != null) {
+            if (d.overdraftLimit().signum() < 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O limite não pode ser negativo.");
+            }
+            account.setOverdraftLimit(d.overdraftLimit().signum() == 0 ? null : d.overdraftLimit().setScale(2, RoundingMode.HALF_UP));
         }
         boolean card = account.getType() == AccountType.CREDIT_CARD;
         account.setClosingDay(card ? requireDay(d.closingDay(), "fechamento") : null);

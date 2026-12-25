@@ -10,7 +10,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** A database that already has data (schema V13) gets a distinct uuid and an updated_at on every row (V14). */
-class SyncMigrationTest {
+class IdentityMigrationTest {
 
     private static final List<String> TABLES = List.of("categories", "payment_methods", "accounts", "expenses", "tags",
             "budgets", "transfers", "recurring_payments", "recurring_occurrences", "pots", "wish_items", "pot_entries",
@@ -19,7 +19,7 @@ class SyncMigrationTest {
     @Test
     void upgradingFromV13FillsEveryRowWithADistinctUuid() {
         DriverManagerDataSource ds = new DriverManagerDataSource(
-                "jdbc:h2:mem:sync_migration_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1", "sa", "");
+                "jdbc:h2:mem:identity_migration_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1", "sa", "");
         Flyway.configure().dataSource(ds).locations("classpath:db/migration").target("13").load().migrate();
 
         JdbcTemplate jdbc = new JdbcTemplate(ds);
@@ -40,5 +40,8 @@ class SyncMigrationTest {
         }
         assertTrue(jdbc.queryForObject("select count(*) from categories", Integer.class) >= 2);
         assertEquals(1, jdbc.queryForObject("select count(*) from expenses where name = 'Pao'", Integer.class));
+        assertEquals(0, jdbc.queryForObject(
+                "select count(*) from information_schema.tables where lower(table_name) like 'sync%'", Integer.class),
+                "the tables of the old sync are gone (V27)");
     }
 }

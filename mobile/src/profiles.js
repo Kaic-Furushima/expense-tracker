@@ -3,12 +3,9 @@ import {HttpError, badRequest, conflict, notFound} from './local-api/http.js';
 // Perfis (por exemplo, um por pessoa): cada um tem o proprio banco, com lancamentos, contas, categorias, orcamentos e
 // backups separados. Porta de ProfileService, do back-end Java. O idioma vale para o app todo.
 // Remover um perfil o manda primeiro para a LIXEIRA (nada e apagado); de la ele volta ou e excluido de vez.
-// Para o sync, cada perfil tem uma identidade (syncId, a mesma em todos os aparelhos; o principal e sempre "default"),
-// o instante da ultima alteracao e, na lixeira, o instante em que foi para la.
 // Aqui so ha a logica; o armazenamento e a abertura de cada banco vem de fora (browser.js no app, memoria nos testes).
 
 export const MAIN = 'main';
-export const MAIN_SYNC_ID = 'default';
 export const MAX_PROFILES = 10;
 export const MAX_NAME = 40;
 const LANGUAGES = ['pt', 'en', 'es'];
@@ -25,29 +22,28 @@ export class Profiles {
      * @param storage     {readMeta(), writeMeta(meta), deleteProfile(id), deleteAll()}: lista de perfis e dados de cada um
      * @param openRuntime async (id, languageStore) => runtime {api, flush(), close()}: abre (ou cria) o banco do perfil
      * @param newId       gera o id de um perfil novo (8 letras/numeros)
-     * @param newSyncId   gera a identidade de sync de um perfil novo
      * @param now         () => milissegundos (os testes controlam)
      */
-    constructor({storage, openRuntime, newId = () => crypto.randomUUID().replaceAll('-', '').slice(0, 8),
-        newSyncId = () => crypto.randomUUID(), now = () => Date.now()}) {
+    constructor({storage, openRuntime, newId = () => crypto.randomUUID().replaceAll('-', '').slice(0, 8), now = () => Date.now()}) {
         this.storage = storage;
         this.openRuntime = openRuntime;
         this.newId = newId;
-        this.newSyncId = newSyncId;
         this.now = now;
         this.meta = null;
         this.runtime = null;
+        this.lease = null; // o banco do perfil em uso (ver "abrir bancos")
+        this.opened = new Map();
         this.languageStore = {get: () => this.meta?.language ?? 'pt', set: language => this.setLanguage(language)};
     }
 
     async init() {
         const stored = await this.storage.readMeta();
         this.meta = {ids: [], names: {}, last: MAIN, language: 'pt', ...(stored ?? {})};
-        for (const key of ['sync', 'updated', 'trashed', 'sent']) this.meta[key] ??= {};
-        this.meta.purged ??= [];
+        this.meta.trashed ??= {};
+        for (const key of ['sync', 'updated', 'sent', 'purged']) delete this.meta[key]; // do sync das versoes antigas
         if (!LANGUAGES.includes(this.meta.language)) this.meta.language = 'pt';
         if (!this.exists(this.meta.last)) this.meta.last = MAIN;
-        this.runtime = await this.openRuntime(this.meta.last, this.languageStore);
+        await this.use(await this.acquire(this.meta.last));
         return this;
     }
 
@@ -99,21 +95,66 @@ export class Profiles {
         return candidate;
     }
 
-    touch(id) { this.meta.updated[id] = this.now(); }
-
     inUseCount() { return 1 + this.meta.ids.filter(id => !this.meta.trashed[id]).length; }
 
     // ---- abrir bancos ----
+    // Cada perfil tem no maximo UM banco aberto, dividido entre quem precisa dele (a tela e uma restauracao, por exemplo). Com dois
+    // abertos ao mesmo tempo, o ultimo a gravar o arquivo apagaria o que o outro salvou. Ele so fecha quando o ultimo solta.
+
+    async acquire(id) {
+        let lease = this.opened.get(id);
+        if (!lease) {
+            lease = {id, users: 0, runtime: null, opening: this.openRuntime(id, this.languageStore)};
+            this.opened.set(id, lease);
+        }
+        lease.users++;
+        try {
+            lease.runtime = await lease.opening;
+            return lease;
+        } catch (e) {
+            lease.users--;
+            if (this.opened.get(id) === lease) this.opened.delete(id);
+            throw e;
+        }
+    }
+
+    /** Grava o que mudou e, se ninguem mais usa o banco, fecha. */
+    async release(lease) {
+        try {
+            await lease.runtime.flush();
+        } finally {
+            if (--lease.users === 0) {
+                if (this.opened.get(lease.id) === lease) this.opened.delete(lease.id);
+                lease.runtime.close();
+            }
+        }
+    }
+
+    /** O banco passa a ser o da tela; o anterior e solto. */
+    async use(lease) {
+        const before = this.lease;
+        this.lease = lease;
+        this.runtime = lease.runtime;
+        this.meta.last = lease.id;
+        if (before) await this.release(before);
+    }
+
+    /** Grava tudo que estiver aberto (o app esta saindo da tela). */
+    async flushAll() {
+        await Promise.all([...this.opened.values()].map(lease => lease.runtime?.flush()));
+    }
+
+    /** Cria o banco (com os dados iniciais) de um perfil novo, sem passar a usa-lo. */
+    async createDatabase(id) {
+        await this.release(await this.acquire(id));
+    }
 
     /** Passa a usar o perfil: grava o que estava pendente no atual, fecha-o e abre o outro. */
     async select(id) {
         if (!this.exists(id)) throw notFound('Perfil não encontrado.');
         if (id !== this.meta.last) {
             await this.runtime.flush();
-            const next = await this.openRuntime(id, this.languageStore);
-            this.runtime.close();
-            this.runtime = next;
-            this.meta.last = id;
+            await this.use(await this.acquire(id));
         }
         await this.save();
     }
@@ -121,28 +162,19 @@ export class Profiles {
     /** Roda fn com o banco de um perfil (o em uso, ou um aberto so por um instante). Grava o que fn alterar. */
     async withRuntime(id, fn) {
         if (!this.existsAny(id)) throw notFound('Perfil não encontrado.');
-        if (id === this.meta.last) {
-            const result = await fn(this.runtime);
-            await this.runtime.flush();
-            return result;
-        }
-        const temp = await this.openRuntime(id, this.languageStore);
+        const lease = await this.acquire(id);
         try {
-            return await fn(temp);
+            return await fn(lease.runtime);
         } finally {
-            await temp.flush();
-            temp.close();
+            await this.release(lease);
         }
     }
 
     // ---- criar, renomear, lixeira ----
 
-    async register(id, name, {syncId, trashedAt = null, updatedAt = this.now()} = {}) {
+    register(id, name) {
         this.meta.ids.push(id);
         this.meta.names[id] = name;
-        this.meta.sync[id] = syncId ?? this.newSyncId();
-        this.meta.updated[id] = updatedAt;
-        if (trashedAt != null) this.meta.trashed[id] = trashedAt;
     }
 
     /** Cria um perfil vazio sem passar a usa-lo (por exemplo, para restaurar um backup nele). */
@@ -151,10 +183,8 @@ export class Profiles {
         if (this.inUseCount() >= MAX_PROFILES) throw badRequest(`Limite de ${MAX_PROFILES} perfis atingido.`);
         this.requireFreeName(name, null);
         const id = this.newId();
-        const next = await this.openRuntime(id, this.languageStore);
-        await next.flush();
-        next.close();
-        await this.register(id, name);
+        await this.createDatabase(id);
+        this.register(id, name);
         await this.save();
         return {id, name};
     }
@@ -166,12 +196,10 @@ export class Profiles {
         this.requireFreeName(name, null);
         const id = this.newId();
         await this.runtime.flush();
-        const next = await this.openRuntime(id, this.languageStore); // cria o banco e os dados iniciais
-        await next.flush();
-        this.runtime.close();
-        this.runtime = next;
-        await this.register(id, name);
-        this.meta.last = id;
+        const next = await this.acquire(id); // cria o banco e os dados iniciais
+        await next.runtime.flush();
+        this.register(id, name);
+        await this.use(next);
         await this.save();
         return {id, name};
     }
@@ -181,7 +209,6 @@ export class Profiles {
         const name = cleanName(rawName);
         this.requireFreeName(name, id);
         this.meta.names[id] = name;
-        this.touch(id);
         await this.save();
     }
 
@@ -191,7 +218,6 @@ export class Profiles {
         if (!this.exists(id)) throw notFound('Perfil não encontrado.');
         if (id === this.meta.last) await this.select(MAIN);
         this.meta.trashed[id] = this.now();
-        this.touch(id);
         await this.save();
     }
 
@@ -200,17 +226,14 @@ export class Profiles {
         if (!this.meta.ids.includes(id) || !this.meta.trashed[id]) throw notFound('Perfil não encontrado na lixeira.');
         this.meta.names[id] = this.freeName(this.meta.names[id] ?? id, id);
         delete this.meta.trashed[id];
-        this.touch(id);
         await this.save();
         return {id, name: this.meta.names[id]};
     }
 
-    /** Exclui de vez um perfil que esta na lixeira: apaga os dados daqui; o sync avisa os outros aparelhos. */
+    /** Exclui de vez um perfil que esta na lixeira: apaga os dados dele. */
     async purge(id) {
         if (!this.meta.ids.includes(id) || !this.meta.trashed[id]) throw badRequest('Só dá para excluir de vez um perfil que está na lixeira.');
-        const syncId = this.syncIdOf(id);
         await this.forget(id);
-        this.meta.purged.push({syncId, at: this.now()});
         await this.save();
         await this.storage.deleteProfile(id);
     }
@@ -218,74 +241,17 @@ export class Profiles {
     async forget(id) {
         if (id === this.meta.last) await this.select(MAIN);
         this.meta.ids = this.meta.ids.filter(x => x !== id);
-        for (const key of ['names', 'sync', 'updated', 'trashed', 'sent']) delete this.meta[key][id];
-    }
-
-    // ---- registro de perfis do sync ----
-
-    syncIdOf(id) {
-        if (id === MAIN) return MAIN_SYNC_ID;
-        if (!this.meta.ids.includes(id)) throw notFound('Perfil não encontrado.');
-        return (this.meta.sync[id] ??= this.newSyncId()); // perfis de antes do sync ganham a identidade na primeira vez
-    }
-
-    idOfSync(syncId) {
-        if (syncId === MAIN_SYNC_ID) return MAIN;
-        return this.meta.ids.find(id => this.meta.sync[id] === syncId) ?? null;
-    }
-
-    /** Todos os perfis conhecidos, os da lixeira tambem, com o que o registro leva. */
-    registry() {
-        return [{id: MAIN, syncId: MAIN_SYNC_ID, name: this.meta.names[MAIN] ?? 'Principal', updatedAt: this.meta.updated[MAIN] ?? 0, trashedAt: null},
-            ...this.meta.ids.map(id => ({id, syncId: this.syncIdOf(id), name: this.meta.names[id] ?? id,
-                updatedAt: this.meta.updated[id] ?? 0, trashedAt: this.meta.trashed[id] ?? null}))];
-    }
-
-    registrySentAt(id) { return this.meta.sent[id] ?? -1; }
-
-    async markRegistrySent(id, updatedAt) { this.meta.sent[id] = updatedAt; await this.save(); }
-
-    purged() { return [...this.meta.purged]; }
-
-    async forgetPurged(syncId) { this.meta.purged = this.meta.purged.filter(p => p.syncId !== syncId); await this.save(); }
-
-    /** Um perfil que outro aparelho criou: nasce aqui com a mesma identidade (os dados vem no proximo sync de dados). */
-    async createFromRemote(syncId, rawName, trashedAt, updatedAt) {
-        if (this.inUseCount() >= MAX_PROFILES) throw badRequest(`Limite de ${MAX_PROFILES} perfis atingido.`);
-        const id = this.newId();
-        const next = await this.openRuntime(id, this.languageStore); // cria o banco e os dados iniciais
-        await next.flush();
-        next.close();
-        await this.register(id, this.freeName(cleanName(rawName), null), {syncId, trashedAt, updatedAt});
-        this.meta.sent[id] = updatedAt; // veio do hub: nada a devolver
-        await this.save();
-        return id;
-    }
-
-    /** O que outro aparelho mudou (nome, lixeira). O instante dele passa a ser o nosso, para nao voltar. */
-    async updateFromRemote(id, rawName, trashedAt, updatedAt) {
-        this.meta.names[id] = this.freeName(cleanName(rawName), id);
-        if (trashedAt == null) delete this.meta.trashed[id]; else this.meta.trashed[id] = trashedAt;
-        if (trashedAt != null && id === this.meta.last) await this.select(MAIN);
-        this.meta.updated[id] = updatedAt;
-        this.meta.sent[id] = updatedAt;
-        await this.save();
-    }
-
-    /** Outro aparelho excluiu o perfil de vez: o mesmo aqui. */
-    async purgeFromRemote(id) {
-        if (!this.meta.ids.includes(id)) return;
-        await this.forget(id);
-        await this.save();
-        await this.storage.deleteProfile(id);
+        for (const key of ['names', 'trashed']) delete this.meta[key][id];
     }
 
     /** Apaga tudo (todos os perfis e a lista) e recomeca com um perfil principal vazio. Usado por "esqueci a senha". */
     async wipeAll() {
         this.runtime.close();
         await this.storage.deleteAll();
-        this.meta = {ids: [], names: {}, last: MAIN, language: this.meta.language, sync: {}, updated: {}, trashed: {}, sent: {}, purged: []};
-        this.runtime = await this.openRuntime(MAIN, this.languageStore);
+        this.meta = {ids: [], names: {}, last: MAIN, language: this.meta.language, trashed: {}};
+        this.opened.clear();
+        this.lease = null;
+        await this.use(await this.acquire(MAIN));
         await this.runtime.flush();
         await this.save();
     }

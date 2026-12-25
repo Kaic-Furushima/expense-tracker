@@ -6,6 +6,7 @@ import com.kaic.expensetracker.repository.BudgetRepository;
 import com.kaic.expensetracker.repository.CategoryRepository;
 import com.kaic.expensetracker.repository.ExpenseRepository;
 import com.kaic.expensetracker.repository.RecurringPaymentRepository;
+import com.kaic.expensetracker.repository.WishItemRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,11 +23,14 @@ public class CategoryService {
     private final ExpenseRepository expenseRepository;
     private final BudgetRepository budgetRepository;
     private final RecurringPaymentRepository recurringPaymentRepository;
+    private final WishItemRepository wishItemRepository;
 
     public CategoryService(CategoryRepository categoryRepository,
                            ExpenseRepository expenseRepository,
                            BudgetRepository budgetRepository,
-                           RecurringPaymentRepository recurringPaymentRepository) {
+                           RecurringPaymentRepository recurringPaymentRepository,
+                           WishItemRepository wishItemRepository) {
+        this.wishItemRepository = wishItemRepository;
         this.categoryRepository = categoryRepository;
         this.expenseRepository = expenseRepository;
         this.budgetRepository = budgetRepository;
@@ -131,6 +135,7 @@ public class CategoryService {
         categoryRepository.detachChildren(category);
         expenseRepository.detachCategory(id);
         recurringPaymentRepository.detachCategory(category);
+        wishItemRepository.detachCategory(category);
         budgetRepository.deleteByCategory(category);
         categoryRepository.delete(category);
     }

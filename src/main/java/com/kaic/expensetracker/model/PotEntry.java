@@ -14,7 +14,7 @@ import java.time.LocalDate;
 @Table(name = "pot_entries")
 @Getter
 @Setter
-public class PotEntry extends SyncEntity {
+public class PotEntry extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

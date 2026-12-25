@@ -1,6 +1,7 @@
 package com.kaic.expensetracker.repository;
 
 import com.kaic.expensetracker.model.Pot;
+import com.kaic.expensetracker.model.Category;
 import com.kaic.expensetracker.model.WishItem;
 import com.kaic.expensetracker.model.WishStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -30,4 +31,8 @@ public interface WishItemRepository extends JpaRepository<WishItem, Long> {
     @Query("update WishItem w set w.status = :status, w.expense = null, w.realPrice = null, w.purchaseDate = null, w.updatedAt = current_timestamp "
             + "where w.expense is not null")
     void revertAllPurchases(WishStatus status);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update WishItem w set w.category = null, w.updatedAt = current_timestamp where w.category = :category")
+    void detachCategory(Category category);
 }

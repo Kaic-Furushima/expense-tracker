@@ -108,8 +108,7 @@ function openProfileSheet(profile) {
     if (use) use.onclick = () => switchProfile(profile.id);
     const del = $('#pf-del', sheet);
     if (del) del.onclick = async () => {
-        const sync = state.sync && state.sync.configured ? ' Com o sync ligado, ele também vai para a lixeira nos seus outros aparelhos.' : '';
-        if (!await confirmDialog(`Mover o perfil “${profile.name}” para a lixeira? Você pode restaurá-lo ou excluí-lo em Perfis › Lixeira.${sync}`, {okLabel: 'Mover para a lixeira', danger: false})) return;
+        if (!await confirmDialog(`Mover o perfil “${profile.name}” para a lixeira? Você pode restaurá-lo ou excluí-lo em Perfis › Lixeira.`, {okLabel: 'Mover para a lixeira', danger: false})) return;
         try {
             await api(`/profiles/${profile.id}`, {method: 'DELETE'});
             safeStorage.set('account', ''); safeStorage.set('currencyFilter', '');
@@ -137,8 +136,7 @@ function openTrashedProfileSheet(profile) {
         } catch (err) { toast(err.message); }
     };
     $('#pt-purge', sheet).onclick = async () => {
-        const sync = state.sync && state.sync.configured ? ' Com o sync ligado, o perfil também será excluído dos outros aparelhos e da nuvem.' : '';
-        if (!await confirmDialog(`Excluir permanentemente o perfil “${profile.name}”? Lançamentos, contas e backups serão apagados.${sync}`, {okLabel: 'Excluir de vez'})) return;
+        if (!await confirmDialog(`Excluir permanentemente o perfil “${profile.name}”? Lançamentos, contas e backups serão apagados.`, {okLabel: 'Excluir de vez'})) return;
         try {
             state.profiles = await api(`/profiles/${profile.id}/purge`, {method: 'DELETE'});
             closeSheet();

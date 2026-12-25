@@ -185,26 +185,27 @@ describe('trocar, renomear e remover', () => {
         await rejects(call('POST', `/profiles/${maria}/restore`), 404);
     });
 
-    it('excluir de vez so vale para quem esta na lixeira, apaga os dados e avisa o sync', async () => {
+    it('excluir de vez so vale para quem esta na lixeira, e apaga os dados', async () => {
         await rejects(call('DELETE', `/profiles/${maria}/purge`), 400);
-        const syncId = profiles.syncIdOf(maria);
         await ok('DELETE', `/profiles/${maria}`);
         const snap = await ok('DELETE', `/profiles/${maria}/purge`);
         assert.deepEqual([snap.trashed, deleted], [[], [maria]]);
         assert.equal(files[maria], undefined);
-        assert.deepEqual(profiles.purged().map(p => p.syncId), [syncId]);
         assert.equal(profiles.existsAny(maria), false);
     });
 
-    it('a identidade de sync: o principal e "default", os outros ganham uma propria e estavel', async () => {
-        assert.equal(profiles.syncIdOf(MAIN), 'default');
-        const id = profiles.syncIdOf(maria);
-        assert.match(id, /^[0-9a-f-]{36}$/);
-        profiles = await fresh();
-        assert.equal(profiles.syncIdOf(maria), id);
-        assert.equal(profiles.idOfSync(id), maria);
-        assert.equal(profiles.idOfSync('default'), MAIN);
-        assert.equal(profiles.idOfSync('nao-existe'), null);
+    it('trocar para um perfil que outra tarefa esta usando divide o mesmo banco: nada do que foi salvo se perde', async () => {
+        await ok('POST', `/profiles/${MAIN}/switch`);
+        const before = opened.length;
+        await profiles.withRuntime(maria, async rt => {
+            await ok('POST', `/profiles/${maria}/switch`);
+            ask('POST', '/expenses', {name: 'Na tela', amount: 1, date: '2026-05-04'});
+            rt.api.handle('POST', '/expenses', {name: 'Na tarefa', amount: 1, date: '2026-05-04'});
+        });
+        assert.equal(opened.length, before + 1, 'um banco so');
+        await ok('POST', `/profiles/${MAIN}/switch`);
+        await ok('POST', `/profiles/${maria}/switch`);
+        assert.deepEqual(ask('GET', '/expenses').map(e => e.name).sort(), ['Na tarefa', 'Na tela']);
     });
 
     it('withRuntime abre o banco de outro perfil so por um instante e grava o que mudou', async () => {

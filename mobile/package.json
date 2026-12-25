@@ -1,6 +1,6 @@
 {
   "name": "expense-tracker-mobile",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Pocketful para Android: o mesmo front-end, com a lógica rodando no aparelho (SQLite) e sem precisar de servidor.",
   "type": "module",
@@ -10,9 +10,7 @@
     "serve": "npm run build && node scripts/serve-www.mjs",
     "sync": "npm run build && cap sync android",
     "android:open": "npm run sync && cap open android",
-    "android:apk": "npm run android:apk:offline",
-    "android:apk:offline": "npm run sync && cd android && .\\gradlew.bat assembleOfflineDebug",
-    "android:apk:sync": "npm run sync && cd android && .\\gradlew.bat assembleSyncDebug"
+    "android:apk": "npm run sync && cd android && .\\gradlew.bat assembleDebug"
   },
   "engines": {
     "node": ">=20"

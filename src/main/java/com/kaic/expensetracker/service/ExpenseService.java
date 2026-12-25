@@ -75,6 +75,7 @@ public class ExpenseService {
     }
 
     public static final int MAX_INSTALLMENTS = 60;
+    private static final BigDecimal MAX_AMOUNT = new BigDecimal("999999999.99");
 
     /**
      * Creates a purchase split in monthly installments, one transaction per installment, linked by a group id. The
@@ -142,11 +143,17 @@ public class ExpenseService {
             if (plan.get(i).date() == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe a data de cada parcela.");
             }
+            int year = plan.get(i).date().getYear();
+            if (year < 2000 || year > 2100) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A data deve estar entre os anos 2000 e 2100.");
+            }
             BigDecimal a = plan.get(i).amount();
             if (a == null) {
                 blank++;
             } else if (a.signum() <= 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O valor de cada parcela deve ser maior que zero.");
+            } else if (a.compareTo(MAX_AMOUNT) > 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O valor é alto demais.");
             } else {
                 amounts[i] = a.setScale(2, RoundingMode.HALF_UP);
                 given = given.add(amounts[i]);

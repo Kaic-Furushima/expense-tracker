@@ -15,7 +15,7 @@ import java.time.YearMonth;
 @Table(name = "budgets")
 @Getter
 @Setter
-public class Budget extends SyncEntity {
+public class Budget extends TrackedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

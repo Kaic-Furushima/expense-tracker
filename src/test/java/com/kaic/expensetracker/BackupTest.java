@@ -6,10 +6,13 @@ import com.kaic.expensetracker.service.BackupService;
 import com.kaic.expensetracker.service.ExpenseService;
 import com.kaic.expensetracker.service.SettingsService;
 import com.kaic.expensetracker.service.TrashService;
+import com.kaic.expensetracker.service.TrashSnapshotService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -28,10 +31,19 @@ class BackupTest {
     @Autowired private AccountService accountService;
     @Autowired private TrashService trashService;
     @Autowired private SettingsService settings;
+    @Autowired private TrashSnapshotService trashEverything;
+    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {
         expenseService.deleteAll();
+        trashService.empty();
+    }
+
+    /** The restored files bring accounts and recurring payments of their own: the other test classes share this database. */
+    @AfterEach
+    void leaveACleanDatabase() {
+        trashEverything.trashEverything();
         trashService.empty();
     }
 
@@ -151,6 +163,42 @@ class BackupTest {
         String dangling = phoneBackup().replaceFirst("\"account_id\":[0-9]+","\"account_id\":99999");
         assertThrows(ResponseStatusException.class, () -> backupService.restoreContent(dangling));
         assertTrue(has("Fica"));
+    }
+
+    /** H2 writes long texts (the copy left by "Limpar tudo") through helper statements of its own. */
+    @Test
+    void aBackupThatHoldsTheTrashCopyOfEverythingCanBeRestored() {
+        spend("Antes de limpar");
+        trashEverything.trashEverything();
+        String text = backupService.read(backupService.create().name());
+
+        backupService.restoreContent(text);
+
+        assertEquals(1, trashService.list().stream().filter(i -> i.kind() == TrashService.Kind.EVERYTHING).count());
+        trashService.empty();
+    }
+
+    @Test
+    void forbiddenCommandsAreFoundWhereverTheyAreAndTextIsNotMistakenForThem() {
+        String head = "CREATE TABLE EXPENSES(ID INT);\nCREATE TABLE ACCOUNTS(ID INT);";
+        for (String evil : List.of(" CREATE ALIAS EVIL AS 'void x() {}';", "\nCREATE\nALIAS EVIL AS 'void x() {}';",
+                "/* x */ CREATE ALIAS EVIL AS 'void x() {}';", "\n-- x\nRUNSCRIPT FROM 'http://x';",
+                "\nCREATE TABLE T AS SELECT FILE_READ('c:/x');", "\nINSERT INTO EXPENSES VALUES('aberto")) {
+            assertThrows(ResponseStatusException.class, () -> backupService.restoreContent(head + evil), evil);
+        }
+        spend("Nota; create alias x\ncall y; file_read('z')");
+        backupService.restoreContent(backupService.read(backupService.create().name()));
+        assertTrue(has("Nota; create alias x\ncall y; file_read('z')"));
+    }
+
+    @Test
+    void aPhoneBackupReplacesDataWithSubaccountsAndSubcategories() throws Exception {
+        Long parent = accountService.defaultAccount().getId();
+        jdbc.update("insert into accounts (name, type, initial_balance, archived, parent_id, uuid, updated_at) values ('Parte', 'SAVINGS', 0, false, ?, 'parte-1', current_timestamp)", parent);
+        jdbc.update("insert into categories (name, kind, uuid, updated_at) values ('Mae', 'EXPENSE', 'mae-1', current_timestamp)");
+        jdbc.update("insert into categories (name, kind, parent_id, uuid, updated_at) values ('Filha', 'EXPENSE', (select id from categories where uuid = 'mae-1'), 'filha-1', current_timestamp)");
+        backupService.restoreContent(phoneBackup());
+        assertTrue(accountService.findAll().stream().noneMatch(a -> a.getName().equals("Parte")));
     }
 
     @Test
