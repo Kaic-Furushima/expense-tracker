@@ -38,6 +38,7 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -316,7 +317,20 @@ public class ExpenseService {
         }
         expense.setStatus(ExpenseStatus.PAID);
         expense.setDate(date == null ? LocalDate.now(clock) : date);
-        return expenseRepository.save(expense);
+        return update(expense);
+    }
+
+    /** Saves an edited transaction; the recurring occurrence it paid (if any) follows its date and amount. */
+    @Transactional
+    public Expense update(Expense expense) {
+        Expense saved = expenseRepository.save(expense);
+        occurrenceRepository.syncWithExpense(saved.getId(), saved.getDate(), saved.getAmount());
+        return saved;
+    }
+
+    /** One moment for the transaction and its occurrence, in a precision the database keeps: restoring matches them by it. */
+    private static LocalDateTime trashTime() {
+        return LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
     }
 
     /**
@@ -326,12 +340,14 @@ public class ExpenseService {
      */
     @Transactional
     public void deleteById(Long id) {
-        occurrenceRepository.detachExpense(id, OccurrenceStatus.SKIPPED);
+        LocalDateTime now = trashTime();
+        occurrenceRepository.detachExpense(id, OccurrenceStatus.SKIPPED, now);
+        wishItemRepository.rememberPurchases(id);
         wishItemRepository.findByExpenseId(id).ifPresent(item ->
                 potEntryRepository.deleteByWishItemIdAndKind(item.getId(), PotEntryKind.PURCHASE));
         wishItemRepository.revertPurchase(id, WishStatus.WISHED);
         expenseRepository.findById(id).ifPresent(expense -> {
-            expense.setDeletedAt(LocalDateTime.now());
+            expense.setDeletedAt(now);
             expenseRepository.save(expense);
         });
     }
@@ -339,10 +355,11 @@ public class ExpenseService {
     /** Sends every transaction and transfer to the trash (nothing is lost until the trash is emptied). */
     @Transactional
     public void deleteAll() {
-        occurrenceRepository.detachAllExpenses(OccurrenceStatus.SKIPPED);
+        LocalDateTime now = trashTime();
+        occurrenceRepository.detachAllExpenses(OccurrenceStatus.SKIPPED, now);
+        wishItemRepository.rememberPurchases(null);
         potEntryRepository.deleteByKind(PotEntryKind.PURCHASE);
         wishItemRepository.revertAllPurchases(WishStatus.WISHED);
-        LocalDateTime now = LocalDateTime.now();
         expenseRepository.trashAll(now);
         transferRepository.trashAll(now);
     }

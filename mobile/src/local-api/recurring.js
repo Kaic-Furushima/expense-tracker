@@ -94,10 +94,10 @@ export class Recurring {
                 this.expenses.trash(o.expense_id);
             }
             this.db.run('delete from recurring_occurrences where recurring_id = ? and occurrence_month < ?', [id, f.start]);
-            // Um mes inicial ou intervalo novo tira tambem as pendentes que sairam do calendario da regra.
+            // Um mes inicial, final ou intervalo novo tira tambem as pendentes que sairam do calendario da regra.
             const row = {start_month: f.start, every_months: f.every};
             for (const o of this.db.all("select id, occurrence_month from recurring_occurrences where recurring_id = ? and status = 'PENDING'", [id])) {
-                if (!hits(row, o.occurrence_month)) this.db.run('delete from recurring_occurrences where id = ?', [o.id]);
+                if (!hits(row, o.occurrence_month) || (f.end && o.occurrence_month > f.end)) this.db.run('delete from recurring_occurrences where id = ?', [o.id]);
             }
             // Um valor novo vale daqui para a frente: as pendentes seguem a regra, as pagas mantem o que foram.
             for (const o of this.db.all("select id, occurrence_month from recurring_occurrences where recurring_id = ? and status = 'PENDING'", [id])) {

@@ -53,19 +53,23 @@ export class Reports {
                                       join accounts a on a.id = e.account_id left join payment_methods m on m.id = e.payment_method_id
                                       where e.deleted_at is null and e.date between ? and ? order by e.date, e.id`, [from, to])
             .filter(e => accountId == null ? currencies.get(e.account_id) === view : e.account_id === accountId)
-            .map(e => ({date: e.date, name: e.name, income: e.type === 'INCOME', paid: e.status !== 'PENDING', cents: e.amount_cents,
+            .map(e => ({date: e.date, name: e.name, income: e.type === 'INCOME', paid: e.status !== 'PENDING', cents: e.amount_cents, adjustment: e.adjustment === 1,
                 category: this.categoryLabel(e), account: e.acc_name, method: e.pm_name ?? '', tags: tags.get(e.id) ?? []}));
         const transfers = this.db.all(`select t.*, f.name from_name, d.name to_name from transfers t join accounts f on f.id = t.from_account_id
                                        join accounts d on d.id = t.to_account_id where t.deleted_at is null and t.date between ? and ? order by t.date, t.id`, [from, to])
             .filter(t => accountId == null ? currencies.get(t.from_account_id) === view && currencies.get(t.to_account_id) === view : t.from_account_id === accountId || t.to_account_id === accountId)
             .map(t => ({date: t.date, description: t.description, from: t.from_name, to: t.to_name, cents: t.amount_cents}));
 
-        const sum = (income, paid) => expenses.filter(e => e.income === income && e.paid === paid).reduce((s, e) => s + e.cents, 0);
+        // correcao de saldo nao e receita nem despesa: entra so no saldo (como na tela inicial)
+        const counted = expenses.filter(e => !e.adjustment);
+        const adjustment = expenses.filter(e => e.adjustment && e.paid).reduce((s, e) => s + (e.income ? e.cents : -e.cents), 0);
+        const sum = (income, paid) => counted.filter(e => e.income === income && e.paid === paid).reduce((s, e) => s + e.cents, 0);
         const byCategory = new Map();
-        for (const e of expenses) if (!e.income && e.paid) byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.cents);
+        for (const e of counted) if (!e.income && e.paid) byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.cents);
         return {
             from, to, accountName, expenses, transfers, currency: view,
-            income: sum(true, true), expense: sum(false, true), pendingIncome: sum(true, false), pendingExpense: sum(false, false),
+            income: sum(true, true), expense: sum(false, true), adjustment, balance: sum(true, true) - sum(false, true) + adjustment,
+            pendingIncome: sum(true, false), pendingExpense: sum(false, false),
             byCategory: [...byCategory.entries()].sort((a, b) => b[1] - a[1])
         };
     }

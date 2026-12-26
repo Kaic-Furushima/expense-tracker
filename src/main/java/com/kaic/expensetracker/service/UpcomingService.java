@@ -182,6 +182,18 @@ public class UpcomingService {
                 startBalance.add(incoming).subtract(outgoing), unknown, inPeriod, view);
     }
 
+    /** An item and the currency of its amount. */
+    public record CurrencyItem(Item item, String currency) {
+    }
+
+    /** What is still to come in every currency (each item with its own), for the reminders. */
+    public List<CurrencyItem> allItems(LocalDate from, LocalDate to) {
+        return accountService.accountCurrencies().values().stream().distinct()
+                .flatMap(currency -> compute(from, to, null, currency).items().stream().map(i -> new CurrencyItem(i, currency)))
+                .sorted(Comparator.comparing(c -> c.item().date()))
+                .toList();
+    }
+
     private static BigDecimal signed(Item item) {
         if (item.amount() == null) {
             return BigDecimal.ZERO;

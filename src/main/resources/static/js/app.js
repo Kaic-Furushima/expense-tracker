@@ -334,6 +334,8 @@ const state = {
     tags: [],
     filter: {q: '', type: '', categoryId: '', methodId: '', min: '', max: '', from: '', to: '', sort: 'date,desc', open: false, all: false},
     rangeTx: null,
+    lateDue: [], // pending recurring payments of the months before the one on screen
+    rangeDue: [], // the pending recurring payments of the period list (see loadRangeDue)
     rangePage: 0,
     rangeMore: false,
     sel: {on: false, items: new Map()},
@@ -529,8 +531,13 @@ async function loadScreen(number, {keepScroll = true} = {}) {
         // Budgets are per category, across every account of one currency, so they keep using a summary of their own.
         const summaryAll = state.accountFilter || state.currencyFilter || state.budgetCurrency
             ? await api(`/api/summary?month=${state.month}${state.budgetCurrency ? `&currency=${state.budgetCurrency}` : ''}`) : summary;
+        // like the entries still to be paid, a recurring payment left behind in an earlier month stays on the home screen
+        const before = dayInMonth(shiftMonth(state.month, -1), 31), today = todayIso();
+        const until = [before, today, addMonthsIso(today, 36)].sort()[1]; // the forecast covers from today to 36 months ahead
+        const lateDue = await fetchDue('', before, until);
         if (stale()) return lastLoad;
         state.summaryAll = summaryAll;
+        state.lateDue = lateDue;
         render();
         window.scrollTo({top: keepScroll ? scrollY : 0});
         loadReminders();
@@ -665,17 +672,18 @@ function avatar(icon, color, extra = '') {
 /**
  * What the recurring payments still have to pay or receive in the month on screen: the pending occurrences that exist and,
  * from the current month on, the ones the rules will create (they do not exist yet, so they cannot be paid). Each one has a
- * `key` to find it again (the id, or "p" and the rule's id when it is only a projection).
+ * `key` to find it again (the id, or "p", the rule's id and the month when it is only a projection).
  */
 function recurringDue() {
     const inScope = id => (state.accountFilter ? id === state.accountFilter : state.currencyFilter ? currencyOfAccount(id) === state.currencyFilter : true);
-    const items = state.occurrences.filter(o => o.status === 'PENDING' && inScope(o.accountId)).map(o => ({...o, key: String(o.id)}));
+    const paused = new Set((state.rules || []).filter(r => !r.active).map(r => r.id));
+    const items = state.occurrences.filter(o => o.status === 'PENDING' && !paused.has(o.recurringId) && inScope(o.accountId)).map(o => ({...o, key: String(o.id)}));
     if (state.month >= todayIso().slice(0, 7)) {
         const [y, m] = state.month.split('-').map(Number);
         const have = new Set(state.occurrences.map(o => o.recurringId));
         (state.rules || []).filter(r => r.active && !have.has(r.id) && r.startMonth <= state.month && ruleHits(r, state.month) && (!r.endMonth || r.endMonth >= state.month) && inScope(r.accountId))
             .forEach(r => items.push({
-                id: null, projected: true, key: 'p' + r.id, recurringId: r.id, name: r.name, type: r.type, status: 'PENDING',
+                id: null, projected: true, key: `p${r.id}-${state.month}`, recurringId: r.id, name: r.name, type: r.type, status: 'PENDING',
                 amount: r.variableAmount ? null : r.amount, variableAmount: r.variableAmount,
                 dueDate: `${state.month}-${String(Math.min(r.dayOfMonth, new Date(y, m, 0).getDate())).padStart(2, '0')}`,
                 accountId: r.accountId, accountName: r.accountName, paymentMethodName: r.paymentMethodName,
@@ -724,8 +732,11 @@ function transferRow(t) {
 
 /** How an entry is kept in the selection: its id, or "occ:" and the key of a pending recurring payment. */
 const selKey = t => (t.occKey ? 'occ:' + t.occKey : t.id);
-/** A pending recurring payment of the month on screen, shaped like an entry. */
-const findOccTx = key => recurringDue().map(occAsTx).find(t => t.occKey === key);
+/** The pending recurring payments of the list on screen: the ones of the period, or of the month. */
+const listedDue = () => (state.tab === 'transactions' ? (rangeActive() ? state.rangeDue : recurringDue())
+    : state.tab === 'home' ? [...state.lateDue, ...recurringDue()] : recurringDue());
+/** A pending recurring payment on screen, shaped like an entry. */
+const findOccTx = key => listedDue().map(occAsTx).find(t => t.occKey === key);
 
 const findTx = id => state.transactions.find(t => String(t.id) === String(id))
     || state.pendingAll.find(t => String(t.id) === String(id))
@@ -937,6 +948,51 @@ const RANGE_PAGE = 50;
 let rangeRequest = 0;
 
 /**
+ * Until when the period list shows recurring payments still to come. They repeat with no end, so without a final date they go
+ * as far as the last entry still to be paid, at least to the end of next month and at most a year ahead.
+ */
+function rangeDueEnd(from, to, today, pending) {
+    const furthest = addMonthsIso(today, 36); // the forecast goes no further than this
+    const latest = (a, b) => (a > b ? a : b), earliest = (a, b) => (a < b ? a : b);
+    if (to) return earliest(latest(to, today), furthest);
+    const nextMonth = dayInMonth(shiftMonth(today.slice(0, 7), 1), 31);
+    const last = pending.reduce((max, t) => latest(max, t.date), nextMonth);
+    const end = earliest(last, addMonthsIso(today, 12));
+    return earliest(from ? latest(end, addMonthsIso(from, 1)) : end, furthest);
+}
+
+/** The recurring payments still to be paid in the period of the list. */
+function loadRangeDue() {
+    const {from, to} = state.filter;
+    return fetchDue(from, to, rangeDueEnd(from, to, todayIso(), state.pendingAll));
+}
+
+/**
+ * The recurring payments still to be paid (overdue or to come) between two dates (either may be empty), shaped like the
+ * ones of recurringDue. `until`: how far the forecast is asked for (today or later).
+ */
+async function fetchDue(from, to, until) {
+    const params = {to: until};
+    // the forecast is of one currency at a time
+    const currencies = state.currencyFilter ? [state.currencyFilter] : [...new Set(state.accounts.map(a => a.currency))];
+    const forecasts = state.accountFilter
+        ? [await api(`/api/upcoming?${new URLSearchParams({...params, accountId: state.accountFilter})}`)]
+        : await Promise.all(currencies.map(currency => api(`/api/upcoming?${new URLSearchParams({...params, currency})}`)));
+    const rules = new Map((state.rules || []).map(r => [r.id, r]));
+    return forecasts.flatMap(u => u.items.filter(i => i.kind === 'OCCURRENCE' && rules.has(i.recurringId)
+        && currencyOfAccount(rules.get(i.recurringId).accountId) === u.currency
+        && (!from || i.date >= from) && (!to || i.date <= to)).map(i => {
+        const r = rules.get(i.recurringId);
+        return {
+            id: i.id, projected: i.id == null, key: i.id == null ? `p${r.id}-${i.date.slice(0, 7)}` : String(i.id), recurringId: r.id,
+            name: i.name, type: i.type, status: 'PENDING', amount: i.amount, variableAmount: r.variableAmount, dueDate: i.date,
+            accountId: r.accountId, accountName: r.accountName, paymentMethodId: r.paymentMethodId, paymentMethodName: r.paymentMethodName,
+            categoryIcon: r.categoryIcon, categoryColor: r.categoryColor
+        };
+    }));
+}
+
+/**
  * The period and all-months list is filtered by the server, a page at a time, so it never loads every transaction.
  * The client still applies the same filters to what came back, which keeps the list right while the filters change.
  */
@@ -944,6 +1000,7 @@ async function loadRange(more = false) {
     const f = state.filter;
     if (f.type === 'TRANSFER') { // transfers are not part of the period list
         state.rangeTx = [];
+        state.rangeDue = [];
         state.rangeMore = false;
         return;
     }
@@ -961,11 +1018,15 @@ async function loadRange(more = false) {
     const min = f.min ? parseAmount(f.min) : NaN, max = f.max ? parseAmount(f.max) : NaN;
     if (Number.isFinite(min)) params.set('minAmount', min.toFixed(2));
     if (Number.isFinite(max)) params.set('maxAmount', max.toFixed(2));
-    const rows = await api(`/expenses?${params}`);
+    const [rows, due] = await Promise.all([api(`/expenses?${params}`), more ? state.rangeDue : loadRangeDue()]);
     if (request !== rangeRequest) return; // a newer filter is already on its way
-    state.rangeTx = more ? [...(state.rangeTx || []), ...rows] : rows;
+    // "all accounts in a currency" is applied here: when a page has none of them, the next one is asked for
+    const mine = !state.accountFilter && state.currencyFilter ? rows.filter(t => currencyOfAccount(t.accountId) === state.currencyFilter) : rows;
+    state.rangeTx = more ? [...(state.rangeTx || []), ...mine] : mine;
+    state.rangeDue = due;
     state.rangePage = page;
     state.rangeMore = rows.length === RANGE_PAGE;
+    if (state.rangeMore && !mine.length) await loadRange(true);
 }
 
 let listTimer = null;
@@ -1076,19 +1137,21 @@ function refreshFilterChrome() {
 /** Income, expenses and balance of the entries on screen (U5). Only paid entries count: pending ones and transfers do not. */
 function totalsStrip(items) {
     if (!items.some(it => it.tx)) return '';
-    let income = 0, expense = 0;
+    let income = 0, expense = 0, adjustment = 0;
     const view = viewCurrency();
     const inView = it => currencyOfAccount(it.tx.accountId) === view;
     const mixed = items.some(it => it.tx && !inView(it));
     items.forEach(it => {
         if (!it.tx || it.tx.status === 'PENDING' || !inView(it)) return;
-        if (it.tx.type === 'INCOME') income += Number(it.tx.amount);
+        // a balance correction is neither income nor expense, but it is part of the balance (as on the home screen)
+        if (it.tx.adjustment) adjustment += (it.tx.type === 'INCOME' ? 1 : -1) * Number(it.tx.amount);
+        else if (it.tx.type === 'INCOME') income += Number(it.tx.amount);
         else expense += Number(it.tx.amount);
     });
     return `<div class="chart-stats tx-totals">
         <div><span class="small muted">Receitas</span><strong class="income">${money(income)}</strong></div>
         <div><span class="small muted">Despesas</span><strong class="expense">${money(expense)}</strong></div>
-        <div><span class="small muted">Saldo</span><strong>${money(income - expense)}</strong></div></div>${mixed ? `
+        <div><span class="small muted">Saldo</span><strong>${money(income - expense + adjustment)}</strong></div></div>${mixed ? `
         <p class="small muted tx-totals-note">Contas em outras moedas ficam de fora.</p>` : ''}`;
 }
 
@@ -1099,6 +1162,7 @@ async function paintTransactions() {
     refreshFilterChrome();
     if (rangeActive() && state.rangeTx === null) {
         try { await loadRange(); } catch (e) { box.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+        if (state.rangeTx === null) return; // the filter changed meanwhile: the newer request paints the list
     }
     const q = f.q.trim().toLowerCase();
     const type = f.type;
@@ -1118,9 +1182,12 @@ async function paintTransactions() {
             (Number.isNaN(max) || Number(t.amount) <= max)
         ).forEach(t => items.push({date: t.date, tx: t}));
     }
-    // pending recurring payments sit with the other entries (not in a period search, which only reads what was saved)
-    if (!rangeActive() && (!type || type === 'PENDING' || type === 'EXPENSE' || type === 'INCOME') && Number.isNaN(min) && Number.isNaN(max)) {
-        recurringDue().map(occAsTx).filter(t =>
+    // pending recurring payments sit with the other entries. While the period list has more pages, the ones past its last
+    // entry wait for the page they belong to.
+    const lastLoaded = rangeActive() && state.rangeMore && byDate ? state.rangeTx[state.rangeTx.length - 1]?.date : null;
+    const loaded = date => !lastLoaded || (f.sort === 'date,asc' ? date <= lastLoaded : date >= lastLoaded);
+    if ((!type || type === 'PENDING' || type === 'EXPENSE' || type === 'INCOME') && Number.isNaN(min) && Number.isNaN(max)) {
+        listedDue().map(occAsTx).filter(t => loaded(t.date) &&
             (!type || type === 'PENDING' || t.type === type) &&
             (!q || [t.name, t.accountName, t.paymentMethodName, txCategoryLabel(t)].some(v => (v || '').toLowerCase().includes(q))) &&
             (categoryId == null || t.categoryId === categoryId || catById(t.categoryId)?.parentId === categoryId) &&

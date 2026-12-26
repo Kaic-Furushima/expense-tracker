@@ -71,10 +71,10 @@ public class ReportService {
 
     /** What goes into a statement. Totals count only what is paid; the pending ones are listed apart. */
     public record Data(LocalDate from, LocalDate to, String accountName, List<Expense> expenses,
-                       List<Transfer> transfers, BigDecimal income, BigDecimal expense, BigDecimal pendingIncome,
+                       List<Transfer> transfers, BigDecimal income, BigDecimal expense, BigDecimal adjustment, BigDecimal pendingIncome,
                        BigDecimal pendingExpense, Map<String, BigDecimal> byCategory, String currency) {
         BigDecimal balance() {
-            return income.subtract(expense);
+            return income.subtract(expense).add(adjustment);
         }
     }
 
@@ -105,15 +105,19 @@ public class ReportService {
                         : accountId.equals(t.getFromAccount().getId()) || accountId.equals(t.getToAccount().getId()))
                 .sorted(Comparator.comparing(Transfer::getDate).thenComparing(Transfer::getId))
                 .toList();
-        BigDecimal income = sum(expenses, true, true), expense = sum(expenses, false, true);
+        // a balance correction is neither income nor expense: it only counts in the balance (as on the home screen)
+        List<Expense> counted = expenses.stream().filter(e -> !e.isAdjustment()).toList();
+        List<Expense> corrections = expenses.stream().filter(Expense::isAdjustment).toList();
+        BigDecimal income = sum(counted, true, true), expense = sum(counted, false, true);
+        BigDecimal adjustment = sum(corrections, true, true).subtract(sum(corrections, false, true));
         Map<String, BigDecimal> byCategory = new LinkedHashMap<>();
-        expenses.stream().filter(e -> !e.isIncome() && e.isPaid())
+        counted.stream().filter(e -> !e.isIncome() && e.isPaid())
                 .collect(Collectors.groupingBy(e -> categoryLabel(e.getCategory()),
                         Collectors.reducing(BigDecimal.ZERO, Expense::getAmount, BigDecimal::add)))
                 .entrySet().stream().sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())
                 .forEach(en -> byCategory.put(en.getKey(), en.getValue()));
-        return new Data(from, to, accountName, expenses, transfers, income, expense,
-                sum(expenses, true, false), sum(expenses, false, false), byCategory, view);
+        return new Data(from, to, accountName, expenses, transfers, income, expense, adjustment,
+                sum(counted, true, false), sum(counted, false, false), byCategory, view);
     }
 
     private static BigDecimal sum(List<Expense> list, boolean income, boolean paid) {
@@ -188,6 +192,11 @@ public class ReportService {
             summary.addCell(box(m.t("Despesas"), money(d.expense(), d.currency()), new Color(0xC6, 0x28, 0x28)));
             summary.addCell(box(m.t("Saldo do período"), money(d.balance(), d.currency()), Color.BLACK));
             doc.add(summary);
+            if (d.adjustment().signum() != 0) {
+                Paragraph corrections = new Paragraph(m.t("Correções de saldo: {0} (entram só no saldo)", money(d.adjustment(), d.currency())), small);
+                corrections.setSpacingBefore(4);
+                doc.add(corrections);
+            }
             if (d.pendingIncome().signum() > 0 || d.pendingExpense().signum() > 0) {
                 Paragraph pending = new Paragraph(m.t("Ainda a pagar: {0} · ainda a receber: {1} (não entram nos totais acima)",
                         money(d.pendingExpense(), d.currency()), money(d.pendingIncome(), d.currency())), small);
@@ -304,6 +313,9 @@ public class ReportService {
         summary.row();
         summary.row(Xlsx.text(m.t("Receitas (pagas)"), Xlsx.BOLD), Xlsx.num(d.income(), Xlsx.MONEY));
         summary.row(Xlsx.text(m.t("Despesas (pagas)"), Xlsx.BOLD), Xlsx.num(d.expense(), Xlsx.MONEY));
+        if (d.adjustment().signum() != 0) {
+            summary.row(Xlsx.text(m.t("Correções de saldo"), Xlsx.BOLD), Xlsx.num(d.adjustment(), Xlsx.MONEY));
+        }
         summary.row(Xlsx.text(m.t("Saldo do período"), Xlsx.BOLD), Xlsx.num(d.balance(), Xlsx.MONEY_BOLD));
         summary.row(Xlsx.text(m.t("A receber (pendente)")), Xlsx.num(d.pendingIncome(), Xlsx.MONEY));
         summary.row(Xlsx.text(m.t("A pagar (pendente)")), Xlsx.num(d.pendingExpense(), Xlsx.MONEY));

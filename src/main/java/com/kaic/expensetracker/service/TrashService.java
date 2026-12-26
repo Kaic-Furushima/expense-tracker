@@ -1,8 +1,10 @@
 package com.kaic.expensetracker.service;
 
 import com.kaic.expensetracker.model.Expense;
+import com.kaic.expensetracker.model.OccurrenceStatus;
 import com.kaic.expensetracker.model.Transfer;
 import com.kaic.expensetracker.repository.ExpenseRepository;
+import com.kaic.expensetracker.repository.RecurringOccurrenceRepository;
 import com.kaic.expensetracker.repository.TransferRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -12,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 
@@ -36,11 +39,16 @@ public class TrashService {
     private final ExpenseRepository expenses;
     private final TransferRepository transfers;
     private final TrashSnapshotService snapshots;
+    private final RecurringOccurrenceRepository occurrences;
+    private final WishService wishes;
 
-    public TrashService(ExpenseRepository expenses, TransferRepository transfers, TrashSnapshotService snapshots) {
+    public TrashService(ExpenseRepository expenses, TransferRepository transfers, TrashSnapshotService snapshots,
+                        RecurringOccurrenceRepository occurrences, WishService wishes) {
         this.expenses = expenses;
         this.transfers = transfers;
         this.snapshots = snapshots;
+        this.occurrences = occurrences;
+        this.wishes = wishes;
     }
 
     public List<Item> list() {
@@ -58,12 +66,34 @@ public class TrashService {
         if (kind == Kind.EVERYTHING) {
             snapshots.restore(id);
         } else if (kind == Kind.EXPENSE) {
-            expenses.findTrashedById(id).orElseThrow(() -> notFound(id));
+            LocalDateTime deletedAt = expenses.findTrashedById(id).orElseThrow(() -> notFound(id)).getDeletedAt();
             expenses.restore(id);
+            expenses.findById(id).ifPresent(expense -> {
+                relinkOccurrence(expense, deletedAt);
+                wishes.relinkPurchase(expense);
+            });
         } else {
             transfers.findTrashedById(id).orElseThrow(() -> notFound(id));
             transfers.restore(id);
         }
+    }
+
+    /**
+     * Deleting a recurring payment leaves its occurrence "skipped"; restoring marks it as paid again, if nobody touched it
+     * since (both were saved at the same moment). Otherwise it could be paid twice.
+     */
+    private void relinkOccurrence(Expense expense, LocalDateTime deletedAt) {
+        occurrences.findByStatusAndExpenseIsNullAndUpdatedAt(OccurrenceStatus.SKIPPED, deletedAt).stream()
+                .filter(o -> o.getRecurring().getName().equals(expense.getName())
+                        && o.getRecurring().getType() == expense.getType()
+                        && o.getAmount() != null && o.getAmount().compareTo(expense.getAmount()) == 0)
+                .min(Comparator.comparingLong(o -> Math.abs(ChronoUnit.DAYS.between(o.getDueDate(), expense.getDate()))))
+                .ifPresent(o -> {
+                    o.setStatus(OccurrenceStatus.PAID);
+                    o.setPaidDate(expense.getDate());
+                    o.setExpense(expense);
+                    occurrences.save(o);
+                });
     }
 
     /** Removes one item for good. */

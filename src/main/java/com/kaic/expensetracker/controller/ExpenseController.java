@@ -206,7 +206,7 @@ public class ExpenseController {
     public ExpenseResponse update(@PathVariable Long id, @Valid @RequestBody ExpenseRequest request) {
         Expense expense = expenseService.findById(id).orElseThrow(() -> notFound(id));
         apply(expense, request);
-        return ExpenseResponse.fromEntity(expenseService.save(expense));
+        return ExpenseResponse.fromEntity(expenseService.update(expense));
     }
 
     /** Marks a pending transaction as paid (on the given date, today by default). */

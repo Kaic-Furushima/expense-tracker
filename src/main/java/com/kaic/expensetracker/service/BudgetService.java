@@ -152,7 +152,10 @@ public class BudgetService {
         return book(currency).effective(null, month);
     }
 
-    /** Sets the limit of a category (null category = overall limit) from a month on, or only for that month. */
+    /**
+     * Sets the limit of a category (null category = overall limit) from a month on, or only for that month. "From a
+     * month on" covers every later month, so changes set for later no longer exist.
+     */
     @Transactional
     public void set(Long categoryId, YearMonth month, BigDecimal amount, Scope scope) {
         set(categoryId, month, amount, scope, null);
@@ -171,6 +174,8 @@ public class BudgetService {
             if (findRow(category, next).isEmpty()) {
                 upsertRow(category, next, before.map(Effective::amount).orElse(null), storedCurrency(beforeCurrency));
             }
+        } else {
+            dropRowsAfter(category, month);
         }
     }
 
@@ -179,6 +184,13 @@ public class BudgetService {
     public void remove(Long categoryId, YearMonth month) {
         Category category = categoryId == null ? null : categoryService.getOrThrow(categoryId);
         upsertRow(category, month.toString(), null, null);
+        dropRowsAfter(category, month);
+    }
+
+    private void dropRowsAfter(Category category, YearMonth month) {
+        List<Budget> rows = category == null ? budgetRepository.findByCategoryIsNullOrderByFromMonthAsc()
+                : budgetRepository.findByCategoryOrderByFromMonthAsc(category);
+        budgetRepository.deleteAll(rows.stream().filter(row -> row.from().isAfter(month)).toList());
     }
 
     /** A limit that applies to every month (used by the sample data). */

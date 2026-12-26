@@ -107,9 +107,10 @@ public class RecurringService {
         occurrences.findByRecurring(saved).stream()
                 .filter(o -> o.getMonth().compareTo(saved.getStartMonth()) < 0)
                 .forEach(occurrences::delete);
-        // A new start month or interval also drops the pending ones that no longer fall on the schedule.
+        // A new start month, end month or interval also drops the pending ones that no longer fall on the schedule.
         occurrences.findByRecurring(saved).stream()
-                .filter(o -> o.getStatus() == OccurrenceStatus.PENDING && !saved.hits(YearMonth.parse(o.getMonth())))
+                .filter(o -> o.getStatus() == OccurrenceStatus.PENDING && (!saved.hits(YearMonth.parse(o.getMonth()))
+                        || (saved.getEndMonth() != null && o.getMonth().compareTo(saved.getEndMonth()) > 0)))
                 .forEach(occurrences::delete);
         // A new amount only applies from now on: pending occurrences follow the rule, paid ones keep their value.
         occurrences.findByRecurring(saved).stream()

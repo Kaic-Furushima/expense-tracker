@@ -85,6 +85,19 @@ class BudgetPlanningTest {
     }
 
     @Test
+    void fromAMonthOnAndRemovingAlsoCoverChangesSetForLater() {
+        budgetService.set(food.getId(), YearMonth.of(2026, 1), new BigDecimal("500"), BudgetService.Scope.FROM_MONTH);
+        budgetService.set(food.getId(), YearMonth.of(2026, 5), new BigDecimal("600"), BudgetService.Scope.ONLY_MONTH);
+        budgetService.set(food.getId(), YearMonth.of(2026, 5), new BigDecimal("800"), BudgetService.Scope.FROM_MONTH);
+        assertEquals(new BigDecimal("500.00"), limit(food.getId(), YearMonth.of(2026, 4)));
+        assertEquals(new BigDecimal("800.00"), limit(food.getId(), YearMonth.of(2026, 6)));
+
+        budgetService.remove(food.getId(), YearMonth.of(2026, 4));
+        assertEquals(new BigDecimal("500.00"), limit(food.getId(), YearMonth.of(2026, 3)));
+        assertNull(limit(food.getId(), YearMonth.of(2026, 6)));
+    }
+
+    @Test
     void removingFromAMonthKeepsTheEarlierOnes() {
         budgetService.set(food.getId(), YearMonth.of(2026, 1), new BigDecimal("700"), BudgetService.Scope.FROM_MONTH);
         budgetService.remove(food.getId(), YearMonth.of(2026, 10));

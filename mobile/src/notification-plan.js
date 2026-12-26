@@ -35,7 +35,7 @@ export function planNotifications({items, today, now, reminderDays, messages, ho
 
     for (const item of items) {
         if (item.type !== 'EXPENSE' || item.date < today) continue;
-        const value = item.amount == null ? messages.t('valor a informar') : messages.money(item.amount);
+        const value = item.amount == null ? messages.t('valor a informar') : messages.money(item.amount, item.currency);
         const body = `${value} · ${item.accountName}`;
         const key = `${item.kind}:${item.id}:${item.name}:${item.date}`;
         add(`${key}:due`, item.date, messages.t('{0} vence {1}', item.name, messages.t('hoje')), body);

@@ -377,5 +377,16 @@ const V13 = [
     ...['outbox', 'alias', 'pending', 'state', 'ctl'].map(t => `drop table if exists sync_${t};`)
 ].join('\n');
 
-export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13];
+/**
+ * A compra desfeita quando o lancamento dela vai para a lixeira: restaurar o lancamento devolve o item a "comprado" e tira
+ * de novo o dinheiro da caixinha. Sao so anotacoes (sem chave estrangeira): o lancamento ou a caixinha podem deixar de existir.
+ */
+const V14 = `
+alter table wish_items add column undo_expense_id integer;
+alter table wish_items add column undo_real_cents integer;
+alter table wish_items add column undo_purchase_date text;
+alter table wish_items add column undo_pot_id integer;
+alter table wish_items add column undo_pot_cents integer;`;
+
+export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14];
 export const SCHEMA_VERSION = MIGRATIONS.length;

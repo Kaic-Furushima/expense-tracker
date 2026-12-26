@@ -280,8 +280,23 @@ export class Expenses {
                 account_id = ?, payment_method_id = ?, updated_at = ? where id = ?`,
                 [f.name, f.description, f.amountCents, f.date, f.type, f.status, f.categoryId, f.accountId, f.paymentMethodId, this.db.now(), id]);
             this.setTags(id, tagIds);
+            this.syncOccurrence(id);
             return this.get(id);
         });
+    }
+
+    /** Guarda no item da lista de desejos a compra que vai ser desfeita, para a lixeira poder devolve-la (Wishes.relinkPurchase). */
+    rememberPurchases(where, params = []) {
+        const entry = column => `(select ${column} from pot_entries e where e.wish_item_id = wish_items.id and e.kind = 'PURCHASE' limit 1)`;
+        this.db.run(`update wish_items set undo_expense_id = expense_id, undo_real_cents = real_cents, undo_purchase_date = purchase_date,
+                         undo_pot_id = ${entry('e.pot_id')}, undo_pot_cents = ${entry('-e.amount_cents')} where ${where}`, params);
+    }
+
+    /** O pagamento recorrente que este lancamento quitou mostra a data e o valor dele, mesmo depois de editado. */
+    syncOccurrence(id) {
+        this.db.run(`update recurring_occurrences set paid_date = (select date from expenses where id = ?1),
+                         amount_cents = (select amount_cents from expenses where id = ?1), updated_at = ?2
+                     where expense_id = ?1 and status = 'PAID'`, [id, this.db.now()]);
     }
 
     pay(id, date) {
@@ -289,6 +304,7 @@ export class Expenses {
             const row = this.row(id);
             if (row.status !== 'PENDING') throw conflict('Este lançamento já está pago.');
             this.db.run("update expenses set status = 'PAID', date = ?, updated_at = ? where id = ?", [date || this.today(), this.db.now(), id]);
+            this.syncOccurrence(id);
             return this.get(id);
         });
     }
@@ -301,6 +317,7 @@ export class Expenses {
         this.db.tx(() => {
             const now = this.db.now();
             this.db.run("update recurring_occurrences set expense_id = null, status = 'SKIPPED', paid_date = null, updated_at = ? where expense_id = ?", [now, id]);
+            this.rememberPurchases('expense_id = ?', [id]);
             for (const wish of this.db.all('select id from wish_items where expense_id = ?', [id])) {
                 this.db.run("delete from pot_entries where wish_item_id = ? and kind = 'PURCHASE'", [wish.id]);
             }
@@ -385,6 +402,7 @@ export class Expenses {
         this.db.tx(() => {
             const now = this.db.now();
             this.db.run("update recurring_occurrences set expense_id = null, status = 'SKIPPED', paid_date = null, updated_at = ? where expense_id is not null", [now]);
+            this.rememberPurchases('expense_id is not null');
             this.db.run("delete from pot_entries where kind = 'PURCHASE'");
             this.db.run(`update wish_items set status = 'WISHED', expense_id = null, real_cents = null, purchase_date = null, updated_at = ?
                          where expense_id is not null`, [now]);

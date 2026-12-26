@@ -30,6 +30,7 @@ class GoalsServiceTest {
     @Autowired private WishService wishService;
     @Autowired private AccountService accountService;
     @Autowired private ExpenseService expenseService;
+    @Autowired private com.kaic.expensetracker.service.TrashService trashService;
 
     @BeforeEach
     @AfterEach
@@ -117,6 +118,53 @@ class GoalsServiceTest {
         assertEquals(WishStatus.WISHED, back.getStatus());
         assertNull(back.getRealPrice());
         assertNull(back.getExpense());
+    }
+
+    private void restore(Long expenseId) {
+        trashService.restore(com.kaic.expensetracker.service.TrashService.Kind.EXPENSE, expenseId);
+    }
+
+    @Test
+    void restoringThePurchaseBuysTheItemAgainAndTakesThePotMoneyAgain() {
+        Pot pot = variablePot("Eletrônicos");
+        potService.deposit(pot.getId(), new BigDecimal("1000.00"), null, null);
+        WishItem item = wishService.create(new WishService.Draft("Monitor", new BigDecimal("800.00"), null, null, pot.getId()));
+        LocalDate day = LocalDate.of(2026, 5, 10);
+        Long expenseId = wishService.buy(item.getId(), new WishService.Purchase(new BigDecimal("750.00"), day,
+                accountService.defaultAccount().getId(), null, null, true)).getExpense().getId();
+
+        for (int i = 0; i < 2; i++) { // as many times as it takes
+            expenseService.deleteById(expenseId);
+            assertEquals(new BigDecimal("1000.00"), potService.balanceOf(pot));
+            restore(expenseId);
+            WishItem back = wishService.getOrThrow(item.getId());
+            assertEquals(WishStatus.BOUGHT, back.getStatus());
+            assertEquals(new BigDecimal("750.00"), back.getRealPrice());
+            assertEquals(day, back.getPurchaseDate());
+            assertEquals(expenseId, back.getExpense().getId());
+            assertEquals(new BigDecimal("250.00"), potService.balanceOf(pot));
+        }
+
+        // "clear all transactions" notes it down too
+        expenseService.deleteAll();
+        assertEquals(new BigDecimal("1000.00"), potService.balanceOf(pot));
+
+        // the pot spent the money meanwhile: the purchase comes back, the balance does not go negative
+        potService.withdraw(pot.getId(), new BigDecimal("900.00"), null, null);
+        restore(expenseId);
+        assertEquals(WishStatus.BOUGHT, wishService.getOrThrow(item.getId()).getStatus());
+        assertEquals(new BigDecimal("100.00"), potService.balanceOf(pot));
+    }
+
+    @Test
+    void restoringAnOldPurchaseLeavesAnItemBoughtAgainAlone() {
+        WishItem item = wishService.create(new WishService.Draft("Mesa", null, null, null, null));
+        var purchase = new WishService.Purchase(new BigDecimal("50.00"), null, accountService.defaultAccount().getId(), null, null, false);
+        Long first = wishService.buy(item.getId(), purchase).getExpense().getId();
+        expenseService.deleteById(first);
+        Long second = wishService.buy(item.getId(), purchase).getExpense().getId();
+        restore(first);
+        assertEquals(second, wishService.getOrThrow(item.getId()).getExpense().getId());
     }
 
     @Test

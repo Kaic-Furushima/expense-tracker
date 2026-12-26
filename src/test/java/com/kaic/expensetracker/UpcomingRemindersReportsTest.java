@@ -190,6 +190,27 @@ class UpcomingRemindersReportsTest {
     }
 
     @Test
+    void aBillInAnotherCurrencyIsRemindedInThatCurrency() {
+        Account usd = accountService.create(new AccountService.Draft("Wise lembrete", AccountType.CHECKING, null, null, BigDecimal.ZERO, null, false,
+                null, null, false, "USD"));
+        expense("Hosting", "20.00", TransactionType.EXPENSE, ExpenseStatus.PENDING, today.plusDays(1), usd);
+        var reminder = reminderService.current().stream().filter(r -> r.title().contains("Hosting")).findFirst().orElseThrow();
+        assertTrue(reminder.detail().contains("US$"), reminder.detail());
+    }
+
+    @Test
+    void aBalanceCorrectionOnlyCountsInTheBalanceOfTheStatement() {
+        Account a = account("Conta corrigida", "0", AccountType.CHECKING, null, null);
+        expense("Mercado", "40.00", TransactionType.EXPENSE, ExpenseStatus.PAID, today, a);
+        accountService.adjustBalance(a.getId(), new BigDecimal("100.00"));
+        ReportService.Data data = reportService.collect(today, today, a.getId());
+        assertEquals(0, data.income().signum());
+        assertEquals(new BigDecimal("40.00"), data.expense());
+        assertEquals(new BigDecimal("140.00"), data.adjustment());
+        assertEquals(1, data.byCategory().size());
+    }
+
+    @Test
     void theWarningWindowAndTheOnOffSwitchAreRespected() {
         Account a = account("Lembrete janela", "100.00", AccountType.CHECKING, null, null);
         expense("Daqui a 6 dias", "10.00", TransactionType.EXPENSE, ExpenseStatus.PENDING, today.plusDays(6), a);

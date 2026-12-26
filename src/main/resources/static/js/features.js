@@ -400,9 +400,9 @@ function openAccountPicker() {
 function dueSection() {
     const today = todayIso();
     const monthEnd = `${state.month}-31`; // lexicographically after every date of the month
-    const inScope = id => !state.accountFilter || id === state.accountFilter;
+    const inScope = id => (state.accountFilter ? id === state.accountFilter : !state.currencyFilter || currencyOfAccount(id) === state.currencyFilter);
     const items = [];
-    recurringDue().forEach(o => items.push({date: o.dueDate, occ: o}));
+    listedDue().forEach(o => items.push({date: o.dueDate, occ: o}));
     state.pendingAll.filter(t => t.date <= monthEnd && inScope(t.accountId))
         .forEach(t => items.push({date: t.date, tx: t}));
     if (!items.length) return '';
@@ -430,7 +430,7 @@ function bindDueRows(root) {
     $$('[data-occ]', root).forEach(r => r.onclick = () => {
         if (state.sel.on) { const t = findOccTx(r.dataset.occ); if (t) toggleSelect(t); return; }
         // a paid or skipped one is not "due" any more, but it still opens (to undo the payment or reopen it)
-        const o = recurringDue().find(x => x.key === r.dataset.occ) || state.occurrences.find(x => String(x.id) === r.dataset.occ);
+        const o = listedDue().find(x => x.key === r.dataset.occ) || state.occurrences.find(x => String(x.id) === r.dataset.occ);
         if (!o) return;
         if (o.projected) openFutureOccurrence(o.recurringId, o.dueDate.slice(0, 7));
         else openOccurrenceSheet(o);
@@ -1093,7 +1093,9 @@ async function renderInstallmentsPage() {
     const purchases = installmentPurchases(items);
     const open = purchases.filter(p => p.next).sort((a, b) => (a.next.date < b.next.date ? -1 : a.next.date > b.next.date ? 1 : 0));
     const done = purchases.filter(p => !p.next).sort((a, b) => (a.lastDate < b.lastDate ? 1 : -1));
-    const left = open.reduce((sum, p) => sum + p.leftAmount, 0);
+    // each currency adds up on its own
+    const leftByCurrency = new Map();
+    open.forEach(p => { const code = currencyOfAccount(p.first.accountId); leftByCurrency.set(code, (leftByCurrency.get(code) || 0) + p.leftAmount); });
     const row = p => {
         const acc = p.first.accountId;
         const pct = p.count ? Math.round((p.paid.length / p.count) * 100) : 0;
@@ -1109,7 +1111,7 @@ async function renderInstallmentsPage() {
                 <span class="small muted" style="display:block;font-weight:400">${p.next ? T('faltam {}').replace('{}', moneyOf(acc, p.leftAmount)) : moneyOf(acc, p.total)}</span></span></button>`;
     };
     $('#view').innerHTML = `<div class="stack">${pageHeader('Compras parceladas')}
-        ${open.length ? `<div class="card"><span class="small muted">${T('Falta pagar')}</span><div class="amount expense" style="font-size:1.4rem">${money(left)}</div>
+        ${open.length ? `<div class="card"><span class="small muted">${T('Falta pagar')}</span><div class="amount expense" style="font-size:1.4rem">${[...leftByCurrency].map(([code, value]) => money(value, code)).join(' · ')}</div>
             <span class="small muted">${open.length === 1 ? T('1 compra em andamento') : T('{} compras em andamento').replace('{}', open.length)}</span></div>` : ''}
         <h2 class="section-title">${T('Em andamento')}</h2>
         <div class="list">${open.map(row).join('')}

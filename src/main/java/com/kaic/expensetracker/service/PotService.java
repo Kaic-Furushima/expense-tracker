@@ -171,6 +171,11 @@ public class PotService {
         entries.delete(entry);
     }
 
+    /** Whether the pot still exists, keeps its own balance and has this much money. */
+    public boolean canPay(Long potId, BigDecimal price) {
+        return pots.findById(potId).filter(pot -> !isMirrored(pot) && balanceOf(pot).compareTo(price) >= 0).isPresent();
+    }
+
     /** Used by the wish list when an item is paid with the pot. */
     @Transactional
     public PotEntry recordPurchase(Pot pot, BigDecimal price, LocalDate date, String note, Long wishItemId) {

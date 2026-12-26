@@ -72,6 +72,13 @@ export class Upcoming {
         };
     }
 
+    /** O que falta pagar e receber em todas as moedas (cada item com a sua), para os lembretes e avisos. */
+    allItems(from, to) {
+        return [...new Set(this.catalog.accountCurrencies().values())]
+            .flatMap(currency => this.compute(from, to, null, currency).items.map(i => ({...i, currency})))
+            .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    }
+
     /** Dinheiro disponivel hoje: toda conta propria ativa, menos cartoes de credito (a divida aparece nas faturas). */
     currentBalance(accountId, view) {
         const balances = this.catalog.balances();

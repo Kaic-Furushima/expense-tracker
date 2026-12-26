@@ -97,7 +97,7 @@ public class SummaryService {
         for (RecurringOccurrence o : occurrenceRepository.findByMonthOrderByDueDateAscIdAsc(month.toString())) {
             Long occurrenceAccount = o.getRecurring().getAccount().getId();
             boolean inScope = accountId == null ? view.equals(currencies.get(occurrenceAccount)) : accountId.equals(occurrenceAccount);
-            if (o.getStatus() != OccurrenceStatus.PENDING || o.getAmount() == null || !inScope) {
+            if (!o.getRecurring().isActive() || o.getStatus() != OccurrenceStatus.PENDING || o.getAmount() == null || !inScope) {
                 continue;
             }
             if (o.getRecurring().getType() == TransactionType.INCOME) {

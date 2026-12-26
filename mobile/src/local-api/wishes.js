@@ -116,10 +116,25 @@ export class Wishes {
             const expenseId = installments > 1 ? this.expenses.insertInstallments(fields)[0] : this.expenses.insert(fields);
             if (body.usePot === true && item.pot_id != null) this.pots.recordPurchase(item.pot_id, cents, date, `Compra: ${item.name}`, item.id);
             // a categoria escolhida na compra passa a ser a do item
-            this.db.run("update wish_items set status = 'BOUGHT', real_cents = ?, purchase_date = ?, expense_id = ?, category_id = ?, updated_at = ? where id = ?",
+            this.db.run("update wish_items set status = 'BOUGHT', real_cents = ?, purchase_date = ?, expense_id = ?, category_id = ?, undo_expense_id = null, updated_at = ? where id = ?",
                 [cents, date, expenseId, body.categoryId ?? item.category_id, this.db.now(), id]);
             return this.response(this.row(id));
         });
+    }
+
+    /**
+     * O lancamento da compra voltou da lixeira: o item volta a "comprado" e o dinheiro sai de novo da caixinha. Se o item foi
+     * comprado de novo ou descartado, fica como esta; se a caixinha ja nao tem o dinheiro (ou nao existe), so a compra volta.
+     */
+    relinkPurchase(expenseId) {
+        const item = this.db.get("select * from wish_items where undo_expense_id = ? and status = 'WISHED'", [expenseId]);
+        if (!item) return;
+        const pot = item.undo_pot_id == null ? null : this.pots.select('where p.id = ?', [item.undo_pot_id])[0];
+        if (pot && !this.pots.isMirrored(pot) && this.pots.balanceOf(pot.id) >= item.undo_pot_cents) {
+            this.pots.recordPurchase(pot.id, item.undo_pot_cents, item.undo_purchase_date, `Compra: ${item.name}`, item.id);
+        }
+        this.db.run(`update wish_items set status = 'BOUGHT', expense_id = undo_expense_id, real_cents = undo_real_cents,
+                         purchase_date = undo_purchase_date, undo_expense_id = null, updated_at = ? where id = ?`, [this.db.now(), item.id]);
     }
 
     /**

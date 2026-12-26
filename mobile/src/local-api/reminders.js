@@ -30,10 +30,10 @@ export class Reminders {
         const result = [];
 
         // contas (dinheiro saindo) vencidas ou dentro da janela de aviso
-        for (const item of this.upcoming.compute(today, addDays(today, days), null).items) {
+        for (const item of this.upcoming.allItems(today, addDays(today, days))) {
             if (item.type !== 'EXPENSE') continue;
             const left = daysBetween(today, item.date);
-            const value = item.amount == null ? m.t('valor a informar') : m.money(item.amount);
+            const value = item.amount == null ? m.t('valor a informar') : m.money(item.amount, item.currency);
             const id = `${item.kind}:${item.id}:${item.name}:${item.date}`;
             if (left < 0) {
                 result.push({key: `overdue:${id}`, kind: 'OVERDUE', level: 'ALERT', title: m.t('Vencida: {0}', item.name),

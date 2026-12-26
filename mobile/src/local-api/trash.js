@@ -12,13 +12,15 @@ export const EVERYTHING = 'EVERYTHING';
  * Lixeira: lancamentos e transferencias excluidos podem voltar ate serem removidos de vez. "Limpar tudo" tambem vem
  * para ca: uma copia completa dos dados vira um item (EVERYTHING) e o app volta ao estado de recem-instalado.
  * @param options.backup   Backup (gera e le a copia completa)
+ * @param options.wishes   Wishes (devolve a compra da lista de desejos quando o lancamento e restaurado)
  * @param options.reseed   () => void: recria o que um app novo tem (conta principal, formas de pagamento, categorias)
  */
 export class Trash {
-    constructor(db, {backup, reseed} = {}) {
+    constructor(db, {backup, reseed, wishes} = {}) {
         this.db = db;
         this.backup = backup;
         this.reseed = reseed;
+        this.wishes = wishes;
     }
 
     snapshots() {
@@ -107,7 +109,27 @@ export class Trash {
     restore(kind, id) {
         if (kind === EVERYTHING) return this.restoreEverything(id);
         const table = this.requireTrashed(kind, id);
-        this.db.run(`update ${table} set deleted_at = null, updated_at = ? where id = ?`, [this.db.now(), id]);
+        this.db.tx(() => {
+            const row = this.db.get(`select * from ${table} where id = ?`, [id]);
+            this.db.run(`update ${table} set deleted_at = null, updated_at = ? where id = ?`, [this.db.now(), id]);
+            if (kind !== 'EXPENSE') return;
+            this.relinkOccurrence(row);
+            this.wishes.relinkPurchase(id);
+        });
+    }
+
+    /**
+     * Excluir um pagamento recorrente deixa a ocorrencia "pulada"; restaurar volta a marca-la como paga (se ninguem mexeu
+     * nela desde entao: as duas foram gravadas no mesmo instante). Sem isso ela poderia ser paga duas vezes.
+     */
+    relinkOccurrence(expense) {
+        const match = this.db.get(`select o.id from recurring_occurrences o join recurring_payments r on r.id = o.recurring_id
+                                   where o.status = 'SKIPPED' and o.expense_id is null and o.updated_at = ? and r.name = ? and r.type = ? and o.amount_cents = ?
+                                   order by abs(julianday(o.due_date) - julianday(?)) limit 1`,
+            [expense.deleted_at, expense.name, expense.type, expense.amount_cents, expense.date]);
+        if (!match) return;
+        this.db.run("update recurring_occurrences set status = 'PAID', paid_date = ?, expense_id = ?, updated_at = ? where id = ?",
+            [expense.date, expense.id, this.db.now(), match.id]);
     }
 
     /** Remove um item de vez (etiquetas e anexos do lancamento saem junto, por cascata). */

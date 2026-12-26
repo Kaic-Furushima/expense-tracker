@@ -51,7 +51,9 @@ const FROM_H2 = {
     wish_items: {
         id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], name: 'name', estimated_cents: ['estimated_price', 'cents'], notes: 'notes', url: 'url', status: 'status',
         pot_id: 'pot_id', real_cents: ['real_price', 'cents'], purchase_date: 'purchase_date', expense_id: 'expense_id',
-        created_at: ['created_at', 'ts'], currency: 'currency', category_id: 'category_id'
+        created_at: ['created_at', 'ts'], currency: 'currency', category_id: 'category_id',
+        undo_expense_id: 'undo_expense_id', undo_real_cents: ['undo_real_price', 'cents'], undo_purchase_date: 'undo_purchase_date',
+        undo_pot_id: 'undo_pot_id', undo_pot_cents: ['undo_pot_amount', 'cents']
     },
     pot_entries: {
         id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], pot_id: 'pot_id', entry_date: 'entry_date', amount_cents: ['amount', 'cents'], kind: 'kind', note: 'note',

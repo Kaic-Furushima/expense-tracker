@@ -35,7 +35,7 @@ export function installNativeNotifications(getApi) {
         if (!settings.remindersEnabled()) return;
         const now = new Date();
         const today = isoDate(now);
-        const {items} = upcoming.compute(today, addDays(today, LOOKAHEAD_DAYS), null);
+        const items = upcoming.allItems(today, addDays(today, LOOKAHEAD_DAYS));
         const plan = planNotifications({items, today, now, reminderDays: settings.reminderDays(), messages});
         if (!plan.length) return;
         await LocalNotifications.schedule({

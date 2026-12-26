@@ -55,12 +55,13 @@ public class ReminderService {
         List<Reminder> result = new ArrayList<>();
 
         // bills (money going out) overdue or due within the warning window
-        for (UpcomingService.Item item : upcomingService.compute(today, today.plusDays(days), null).items()) {
+        for (UpcomingService.CurrencyItem entry : upcomingService.allItems(today, today.plusDays(days))) {
+            UpcomingService.Item item = entry.item();
             if (item.type() != TransactionType.EXPENSE) {
                 continue;
             }
             long left = ChronoUnit.DAYS.between(today, item.date());
-            String value = item.amount() == null ? messages.t("valor a informar") : money(item.amount());
+            String value = item.amount() == null ? messages.t("valor a informar") : money(item.amount(), entry.currency());
             String id = item.kind() + ":" + item.id() + ":" + item.name() + ":" + item.date();
             if (left < 0) {
                 result.add(new Reminder("overdue:" + id, "OVERDUE", Level.ALERT, messages.t("Vencida: {0}", item.name()),
@@ -116,8 +117,12 @@ public class ReminderService {
     }
 
     private String money(BigDecimal value) {
+        return money(value, settings.currency());
+    }
+
+    private String money(BigDecimal value, String currency) {
         NumberFormat f = NumberFormat.getCurrencyInstance(messages.locale());
-        f.setCurrency(Currency.getInstance(settings.currency()));
+        f.setCurrency(Currency.getInstance(currency));
         return f.format(value);
     }
 }

@@ -28,6 +28,8 @@ class RecurringServiceTest {
     @Autowired private RecurringService recurringService;
     @Autowired private ExpenseService expenseService;
     @Autowired private SettingsService settings;
+    @Autowired private com.kaic.expensetracker.service.TrashService trashService;
+    @Autowired private com.kaic.expensetracker.service.SummaryService summaryService;
 
     @BeforeEach
     @AfterEach
@@ -186,6 +188,71 @@ class RecurringServiceTest {
         RecurringOccurrence after = thisMonth().get(0);
         assertEquals(OccurrenceStatus.SKIPPED, after.getStatus());
         assertEquals(0, expenseService.getCount());
+    }
+
+    @Test
+    void restoringTheTransactionFromTheTrashPaysTheOccurrenceAgain() {
+        rule("Seguro", "80.00", false, 1, null);
+        LocalDate day = YearMonth.now().atDay(2);
+        Long expenseId = recurringService.pay(thisMonth().get(0).getId(), day, null, null, null).getExpense().getId();
+        expenseService.deleteById(expenseId);
+        assertEquals(OccurrenceStatus.SKIPPED, thisMonth().get(0).getStatus());
+
+        trashService.restore(com.kaic.expensetracker.service.TrashService.Kind.EXPENSE, expenseId);
+
+        RecurringOccurrence back = thisMonth().get(0);
+        assertEquals(OccurrenceStatus.PAID, back.getStatus());
+        assertEquals(day, back.getPaidDate());
+        assertEquals(expenseId, back.getExpense().getId());
+    }
+
+    @Test
+    void restoringLeavesAnOccurrenceThatWasPaidAgainAlone() {
+        rule("Seguro", "80.00", false, 1, null);
+        Long occurrence = thisMonth().get(0).getId();
+        Long first = recurringService.pay(occurrence, LocalDate.now(), null, null, null).getExpense().getId();
+        expenseService.deleteById(first);
+        recurringService.reopen(occurrence);
+        Long second = recurringService.pay(occurrence, LocalDate.now(), null, null, null).getExpense().getId();
+
+        trashService.restore(com.kaic.expensetracker.service.TrashService.Kind.EXPENSE, first);
+
+        assertEquals(second, thisMonth().get(0).getExpense().getId());
+    }
+
+    @Test
+    void editingTheTransactionUpdatesTheDateAndAmountOfTheOccurrence() {
+        rule("Seguro", "80.00", false, 1, null);
+        Long expenseId = recurringService.pay(thisMonth().get(0).getId(), LocalDate.now(), null, null, null).getExpense().getId();
+        Expense e = expenseService.findById(expenseId).orElseThrow();
+        e.setAmount(new BigDecimal("75.00"));
+        e.setDate(YearMonth.now().atDay(3));
+        expenseService.update(e);
+
+        assertEquals(YearMonth.now().atDay(3), thisMonth().get(0).getPaidDate());
+        assertEquals(new BigDecimal("75.00"), thisMonth().get(0).getAmount());
+    }
+
+    @Test
+    void anEarlierEndMonthDropsThePendingOccurrencesAfterIt() {
+        YearMonth now = YearMonth.now();
+        RecurringPayment p = rule("Curso", "50.00", false, 10, now.minusMonths(2).toString());
+        recurringService.sync();
+        recurringService.update(p.getId(), new RecurringService.Draft(p.getName(), p.getType(), p.getAmount(), false, 10,
+                p.getAccount().getId(), null, null, true, p.getStartMonth(), now.minusMonths(1).toString()));
+
+        assertEquals(0, thisMonth().size());
+        assertEquals(1, recurringService.occurrencesOf(now.minusMonths(1)).size());
+    }
+
+    @Test
+    void aPausedRuleIsNotPartOfTheMonthForecast() {
+        RecurringPayment p = rule("Academia", "90.00", false, 28, null);
+        recurringService.sync();
+        assertEquals(new BigDecimal("90.00"), summaryService.summarize(YearMonth.now(), null).pendingExpense());
+        recurringService.update(p.getId(), new RecurringService.Draft(p.getName(), p.getType(), p.getAmount(), false, 28,
+                p.getAccount().getId(), null, null, false, p.getStartMonth(), null));
+        assertEquals(0, summaryService.summarize(YearMonth.now(), null).pendingExpense().signum());
     }
 
     @Test

@@ -85,3 +85,15 @@ test('money fields put the comma in by themselves, as a calculator does', () => 
     assert.equal(moneyText(''), '');
     assert.equal(helpers.parseAmount(moneyText(-1234.56)), -1234.56, 'what the field shows is read back');
 });
+
+test('the period list shows recurring payments up to a sensible date', () => {
+    const {rangeDueEnd} = load(['pad', 'daysInMonth', 'dayInMonth', 'shiftMonth', 'addMonthsIso', 'rangeDueEnd']);
+    const today = '2026-12-26';
+    assert.equal(rangeDueEnd('', '', today, []), '2027-01-31', 'at least to the end of next month');
+    assert.equal(rangeDueEnd('', '', today, [{date: '2027-02-04'}, {date: '2027-01-01'}]), '2027-02-04', 'as far as the last entry to pay');
+    assert.equal(rangeDueEnd('', '', today, [{date: '2030-01-01'}]), '2027-12-26', 'at most a year');
+    assert.equal(rangeDueEnd('2028-03-10', '', today, []), '2028-04-10', 'a start further ahead still shows something');
+    assert.equal(rangeDueEnd('', '2027-06-30', today, []), '2027-06-30', 'the final date chosen');
+    assert.equal(rangeDueEnd('', '2026-10-31', today, []), today, 'a period in the past asks until today');
+    assert.equal(rangeDueEnd('', '2050-01-01', today, []), '2029-12-26', 'the forecast limit');
+});

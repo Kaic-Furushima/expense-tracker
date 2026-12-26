@@ -72,7 +72,10 @@ export class Budgets {
         return {amount: e ? fromCents(e.amountCents) : null, fromMonth: e ? e.fromMonth : null, currency: e ? e.currency : null};
     }
 
-    /** currency: a moeda do limite (nao enviada = continua a do limite em vigor, ou a principal). */
+    /**
+     * FROM_MONTH vale para este mes e todos os seguintes: as mudancas marcadas para depois dele deixam de existir.
+     * currency: a moeda do limite (nao enviada = continua a do limite em vigor, ou a principal).
+     */
     set(categoryId, month, amount, scope, currency) {
         const cents = this.normalize(amount);
         if (categoryId != null) this.catalog.category(categoryId);
@@ -83,14 +86,21 @@ export class Budgets {
             if (scope === 'ONLY_MONTH') {
                 const next = addMonths(month, 1);
                 if (!this.findRow(categoryId, next)) this.upsertRow(categoryId, next, before ? before.amountCents : null, this.catalog.storedCurrency(before?.currency));
-            }
+            } else this.dropRowsAfter(categoryId, month);
         });
     }
 
     /** A partir deste mes nao ha limite (os meses anteriores mantem o deles). */
     remove(categoryId, month) {
         if (categoryId != null) this.catalog.category(categoryId);
-        this.upsertRow(categoryId, month, null, null);
+        this.db.tx(() => {
+            this.upsertRow(categoryId, month, null, null);
+            this.dropRowsAfter(categoryId, month);
+        });
+    }
+
+    dropRowsAfter(categoryId, month) {
+        this.db.run('delete from budgets where category_id is ? and from_month > ?', [categoryId, month]);
     }
 
     /** Valida o pedido de um limite ({amount, scope}) e devolve o escopo. */

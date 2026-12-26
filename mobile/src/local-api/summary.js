@@ -47,7 +47,7 @@ export class Summary {
         let pendingIncome = sum(scoped, true, false);
         let pendingExpense = sum(scoped, false, false);
         for (const o of this.db.all(`select o.amount_cents, o.status, r.type, r.account_id from recurring_occurrences o
-                                     join recurring_payments r on r.id = o.recurring_id where o.occurrence_month = ?`, [month])) {
+                                     join recurring_payments r on r.id = o.recurring_id where o.occurrence_month = ? and r.active = 1`, [month])) {
             if (o.status !== 'PENDING' || o.amount_cents == null || !(accountId == null ? inView(o.account_id) : accountId === o.account_id)) continue;
             if (o.type === 'INCOME') pendingIncome += o.amount_cents;
             else pendingExpense += o.amount_cents;

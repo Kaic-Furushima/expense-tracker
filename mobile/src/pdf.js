@@ -141,7 +141,7 @@ export async function statementPdf(reports, d) {
     // resumo: tres caixas
     const boxHeight = 8 + lineHeight(8) + lineHeight(13) + 8;
     ensure(boxHeight);
-    [[m.t('Receitas'), money(d.income), INCOME], [m.t('Despesas'), money(d.expense), EXPENSE], [m.t('Saldo do período'), money(d.income - d.expense), BLACK]]
+    [[m.t('Receitas'), money(d.income), INCOME], [m.t('Despesas'), money(d.expense), EXPENSE], [m.t('Saldo do período'), money(d.balance), BLACK]]
         .forEach(([label, value, c], i) => {
             const x = LEFT + (CONTENT / 3) * i;
             page.drawRectangle({x, y: y - boxHeight, width: CONTENT / 3, height: boxHeight, borderColor: BOX_BORDER, borderWidth: 0.5});
@@ -153,6 +153,9 @@ export async function statementPdf(reports, d) {
             y = saved;
         });
     y -= boxHeight;
+    if (d.adjustment !== 0) {
+        paragraph(m.t('Correções de saldo: {0} (entram só no saldo)', money(d.adjustment)), {size: 8, c: DARK_GRAY, spacingBefore: 4});
+    }
     if (d.pendingIncome > 0 || d.pendingExpense > 0) {
         paragraph(m.t('Ainda a pagar: {0} · ainda a receber: {1} (não entram nos totais acima)', money(d.pendingExpense), money(d.pendingIncome)),
             {size: 8, c: DARK_GRAY, spacingBefore: 4});

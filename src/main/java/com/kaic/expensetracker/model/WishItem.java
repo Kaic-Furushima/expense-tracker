@@ -63,6 +63,22 @@ public class WishItem extends TrackedEntity {
     @JoinColumn(name = "expense_id")
     private Expense expense;
 
+    /** The purchase that was undone when its transaction went to the trash; restoring the transaction brings it back. */
+    @Column(name = "undo_expense_id")
+    private Long undoExpenseId;
+
+    @Column(name = "undo_real_price", precision = 15, scale = 2)
+    private BigDecimal undoRealPrice;
+
+    @Column(name = "undo_purchase_date")
+    private LocalDate undoPurchaseDate;
+
+    @Column(name = "undo_pot_id")
+    private Long undoPotId;
+
+    @Column(name = "undo_pot_amount", precision = 15, scale = 2)
+    private BigDecimal undoPotAmount;
+
     @Column(name = "created_at", nullable = false)
     private LocalDate createdAt = LocalDate.now();
 }

@@ -50,6 +50,9 @@ public class Messages {
         add("Período: {0}", "Period: {0}", "Período: {0}");
         add("Receitas", "Income", "Ingresos");
         add("Despesas", "Expenses", "Gastos");
+        add("Correções de saldo", "Balance corrections", "Correcciones de saldo");
+        add("Correções de saldo: {0} (entram só no saldo)", "Balance corrections: {0} (only part of the balance)",
+                "Correcciones de saldo: {0} (solo entran en el saldo)");
         add("Saldo do período", "Balance for the period", "Saldo del período");
         add("Ainda a pagar: {0} · ainda a receber: {1} (não entram nos totais acima)",
                 "Still to pay: {0} · still to receive: {1} (not included in the totals above)",

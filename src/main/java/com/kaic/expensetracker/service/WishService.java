@@ -171,7 +171,28 @@ public class WishService {
         item.setRealPrice(price);
         item.setPurchaseDate(date);
         item.setExpense(saved);
+        item.setUndoExpenseId(null);
         return wishItems.save(item);
+    }
+
+    /**
+     * The purchase transaction came back from the trash: the item is bought again and the money leaves the pot again. An
+     * item bought again or discarded stays as it is; if the pot no longer has the money, only the purchase comes back.
+     */
+    @Transactional
+    public void relinkPurchase(Expense expense) {
+        wishItems.findFirstByUndoExpenseIdAndStatus(expense.getId(), WishStatus.WISHED).ifPresent(item -> {
+            if (item.getUndoPotId() != null && potService.canPay(item.getUndoPotId(), item.getUndoPotAmount())) {
+                potService.recordPurchase(potService.getOrThrow(item.getUndoPotId()), item.getUndoPotAmount(),
+                        item.getUndoPurchaseDate(), "Compra: " + item.getName(), item.getId());
+            }
+            item.setStatus(WishStatus.BOUGHT);
+            item.setRealPrice(item.getUndoRealPrice());
+            item.setPurchaseDate(item.getUndoPurchaseDate());
+            item.setExpense(expense);
+            item.setUndoExpenseId(null);
+            wishItems.save(item);
+        });
     }
 
     /**

@@ -123,7 +123,8 @@ export function statementXlsx(reports, d) {
     summary.row();
     summary.row(text(m.t('Receitas (pagas)'), BOLD), num(money(d.income), MONEY));
     summary.row(text(m.t('Despesas (pagas)'), BOLD), num(money(d.expense), MONEY));
-    summary.row(text(m.t('Saldo do período'), BOLD), num(money(d.income - d.expense), MONEY_BOLD));
+    if (d.adjustment !== 0) summary.row(text(m.t('Correções de saldo'), BOLD), num(money(d.adjustment), MONEY));
+    summary.row(text(m.t('Saldo do período'), BOLD), num(money(d.balance), MONEY_BOLD));
     summary.row(text(m.t('A receber (pendente)')), num(money(d.pendingIncome), MONEY));
     summary.row(text(m.t('A pagar (pendente)')), num(money(d.pendingExpense), MONEY));
     summary.row();
@@ -142,7 +143,7 @@ export function statementXlsx(reports, d) {
     }
     if (rowNumber > 1) {
         list.row(text(m.t('Saldo pago'), BOLD), text(''), text(''), text(''), text(''), text(''),
-            formula(`SUMIF(H2:H${rowNumber},"${m.t('Pago')}",G2:G${rowNumber})`, money(d.income - d.expense), MONEY_BOLD));
+            formula(`SUMIF(H2:H${rowNumber},"${m.t('Pago')}",G2:G${rowNumber})`, money(d.balance), MONEY_BOLD));
     }
 
     const moves = book.sheet(m.t('Transferências'), [12, 34, 22, 22, 16], true);

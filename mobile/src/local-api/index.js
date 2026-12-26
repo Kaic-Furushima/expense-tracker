@@ -56,7 +56,7 @@ export function createApi(sqlDb, options = {}) {
     const reports = new Reports(db, catalog, settings, messages);
     const backup = new Backup(db);
     const router = new Router();
-    const trash = new Trash(db, {backup, reseed: () => seed(db, settings.language())});
+    const trash = new Trash(db, {backup, wishes, reseed: () => seed(db, settings.language())});
     trash.purgeExpired();
     registerRoutes(router, {db, settings, catalog, expenses, transfers, invoices, recurring, pots, wishes, templates, attachments, reminders, importer, demo, trash, budgets, summary, upcoming});
 
