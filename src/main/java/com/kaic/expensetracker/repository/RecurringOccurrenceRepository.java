@@ -1,6 +1,9 @@
 package com.kaic.expensetracker.repository;
 
+import com.kaic.expensetracker.model.Account;
+import com.kaic.expensetracker.model.Category;
 import com.kaic.expensetracker.model.OccurrenceStatus;
+import com.kaic.expensetracker.model.PaymentMethod;
 import com.kaic.expensetracker.model.RecurringOccurrence;
 import com.kaic.expensetracker.model.RecurringPayment;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -25,6 +28,16 @@ public interface RecurringOccurrenceRepository extends JpaRepository<RecurringOc
     long countByRecurringAndExpenseIsNotNull(RecurringPayment recurring);
 
     List<RecurringOccurrence> findByStatusAndDueDateLessThanEqual(OccurrenceStatus status, LocalDate date);
+
+    long countByOwnAccount(Account account);
+
+    @Modifying
+    @Query("update RecurringOccurrence o set o.ownCategory = null, o.updatedAt = current_timestamp where o.ownCategory = :category")
+    void detachCategory(Category category);
+
+    @Modifying
+    @Query("update RecurringOccurrence o set o.ownPaymentMethod = null, o.updatedAt = current_timestamp where o.ownPaymentMethod = :method")
+    void detachPaymentMethod(PaymentMethod method);
 
     void deleteByRecurring(RecurringPayment recurring);
 

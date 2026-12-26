@@ -31,6 +31,12 @@ export class Catalog {
         return new Map(this.db.all('select id, currency from accounts').map(a => [a.id, a.currency ?? main]));
     }
 
+    /** O valor passa de uma conta para a outra como esta, entao a nova precisa ser da mesma moeda. */
+    requireSameCurrency(fromId, toId) {
+        const main = this.mainCurrency();
+        if ((this.account(fromId).currency ?? main) !== (this.account(toId).currency ?? main)) throw badRequest('A conta nova precisa ser da mesma moeda.');
+    }
+
     /** Valida uma moeda pedida. Devolve o codigo, ou nulo para a moeda principal (que acompanha a configuracao). */
     storedCurrency(value) {
         if (value === null || value === undefined || value === '') return null;
@@ -128,6 +134,7 @@ export class Catalog {
             this.db.run('update categories set parent_id = null, updated_at = ? where parent_id = ?', [now, id]);
             this.db.run('update expenses set category_id = null, updated_at = ? where category_id = ?', [now, id]);
             this.db.run('update recurring_payments set category_id = null, updated_at = ? where category_id = ?', [now, id]);
+            this.db.run('update recurring_occurrences set own_category_id = null, updated_at = ? where own_category_id = ?', [now, id]);
             this.db.run('update wish_items set category_id = null, updated_at = ? where category_id = ?', [now, id]);
             this.db.run('delete from budgets where category_id = ?', [id]);
             this.db.run('delete from categories where id = ?', [id]);
@@ -195,6 +202,7 @@ export class Catalog {
             const now = this.db.now();
             this.db.run('update expenses set payment_method_id = null, updated_at = ? where payment_method_id = ?', [now, id]);
             this.db.run('update recurring_payments set payment_method_id = null, updated_at = ? where payment_method_id = ?', [now, id]);
+            this.db.run('update recurring_occurrences set own_payment_method_id = null, updated_at = ? where own_payment_method_id = ?', [now, id]);
             this.db.run('delete from payment_methods where id = ?', [id]);
         });
     }
@@ -282,7 +290,8 @@ export class Catalog {
         if (this.db.get('select 1 from accounts where parent_id = ?', [id])) throw conflict('Esta conta tem partes (cofrinhos). Exclua ou mova-as antes.');
         const used = this.db.value(`select (select count(*) from expenses where account_id = ?1)
             + (select count(*) from transfers where from_account_id = ?1 or to_account_id = ?1)
-            + (select count(*) from recurring_payments where account_id = ?1)`, [id]);
+            + (select count(*) from recurring_payments where account_id = ?1)
+            + (select count(*) from recurring_occurrences where own_account_id = ?1)`, [id]);
         if (used > 0) {
             throw conflict('Esta conta tem lançamentos, transferências ou pagamentos recorrentes (a lixeira conta). Arquive-a em vez de excluir.');
         }

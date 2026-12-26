@@ -91,8 +91,9 @@ function currencyOptions(selected) {
 }
 
 /** Account select: active accounts plus the one currently chosen, even if archived. */
-function accountOptions(selected, {exclude} = {}) {
-    const list = orderedAccounts(state.accounts.filter(a => (!a.archived || a.id === selected) && a.id !== exclude));
+function accountOptions(selected, {exclude, currency} = {}) {
+    const list = orderedAccounts(state.accounts.filter(a => (!a.archived || a.id === selected) && a.id !== exclude
+        && (!currency || currencyOfAccount(a.id) === currency)));
     return list.map(a => `<option value="${a.id}" ${a.id === selected ? 'selected' : ''}>${esc(accountLabel(a))}</option>`).join('');
 }
 
@@ -458,8 +459,9 @@ function openOccurrenceSheet(o) {
             ${dateField('o-date', todayIso(), o.type === 'INCOME' ? 'Data do recebimento' : 'Data do pagamento')}
             <div class="grid2">
                 <div class="field"><label for="o-account">Conta</label><select id="o-account">${accountOptions(o.accountId)}</select></div>
-                <div class="field"><label for="o-method">Forma de pagamento</label><select id="o-method">${options(state.methods, o.paymentMethodId, {none: '—'})}</select></div>
+                <div class="field"><label for="o-method">Forma de pagamento</label><select id="o-method">${options(state.methods, o.paymentMethodId, {none: o.paymentMethodId ? null : '—'})}</select></div>
             </div>
+            <label class="switch-row" id="o-follow-row" hidden><input type="checkbox" id="o-follow"><span>Usar também nas próximas cobranças</span></label>
             <div class="form-actions">
                 ${skipped ? '<button type="button" class="btn" id="o-reopen">Reabrir</button>' : '<button type="button" class="btn" id="o-skip">Pular este mês</button>'}
                 <button type="submit" class="btn primary">${o.type === 'INCOME' ? 'Receber' : 'Pagar'}</button>
@@ -477,6 +479,16 @@ function openOccurrenceSheet(o) {
     }
     const dateValue = bindDate(sheet, 'o-date');
     bindAmountInput($('#o-amount', sheet));
+    // another account or method: only this time, or from now on (the account of the rule must keep the currency)
+    const picked = () => ({accountId: Number($('#o-account', sheet).value), paymentMethodId: nextId($('#o-method', sheet).value)});
+    const changes = () => {
+        const p = picked();
+        return {...(p.accountId !== o.accountId && currencyOfAccount(p.accountId) === currencyOfAccount(o.accountId) ? {accountId: p.accountId} : {}),
+            ...(p.paymentMethodId !== o.paymentMethodId ? {paymentMethodId: p.paymentMethodId} : {})};
+    };
+    const paintFollow = () => { $('#o-follow-row', sheet).hidden = !Object.keys(changes()).length; };
+    $('#o-account', sheet).onchange = paintFollow;
+    $('#o-method', sheet).onchange = paintFollow;
     const skip = $('#o-skip', sheet), reopen = $('#o-reopen', sheet);
     if (skip) skip.onclick = () => run(() => api(`/recurring/occurrences/${o.id}/skip`, {method: 'POST'}), 'Pagamento pulado');
     if (reopen) reopen.onclick = () => run(() => api(`/recurring/occurrences/${o.id}/reopen`, {method: 'POST'}), 'Pagamento reaberto');
@@ -487,11 +499,11 @@ function openOccurrenceSheet(o) {
         if (typed && !(amount > 0)) return toast('Informe um valor maior que zero.');
         if (!typed && o.amount == null) return toast('Informe o valor deste pagamento.');
         if (!dateValue()) return toast('Informe uma data válida.');
-        run(() => api(`/recurring/occurrences/${o.id}/pay`, {method: 'POST', body: {
-            date: dateValue(), amount,
-            accountId: Number($('#o-account', sheet).value),
-            paymentMethodId: nextId($('#o-method', sheet).value)
-        }}), o.type === 'INCOME' ? 'Recebimento registrado' : 'Pagamento registrado');
+        const date = dateValue(), chosen = picked(), next = $('#o-follow', sheet).checked ? changes() : {};
+        run(async () => {
+            await api(`/recurring/occurrences/${o.id}/pay`, {method: 'POST', body: {date, amount, ...chosen}});
+            await changeMany([], [o.recurringId], next);
+        }, o.type === 'INCOME' ? 'Recebimento registrado' : 'Pagamento registrado');
     };
 }
 
@@ -880,6 +892,8 @@ function openAccountSheet(account) {
             ${account && Number(account.balance) < 0 && account.type !== 'CREDIT_CARD' ? '<div class="card" id="a-exit"><div class="small muted">Calculando a saída do negativo…</div></div>' : ''}
             ${account && account.type !== 'CREDIT_CARD' ? `<button type="button" class="btn block" id="a-adjust">${ico('pencil')} Corrigir saldo…</button>
                 <span class="small muted" style="margin-top:-6px">O saldo atual é ${money(account.balance, account.currency)}. Se não bate com o do banco, informe o certo e o app anota a diferença.</span>` : ''}
+            ${account ? `<button type="button" class="btn block" id="a-move">${ico('repeat')} Passar cobranças para outra conta…</button>
+                <span class="small muted" style="margin-top:-6px">Muda de uma vez os recorrentes e o que falta pagar. O que já foi pago fica aqui.</span>` : ''}
             <div class="field"><label>Ícone</label><div class="icon-picker" id="a-icons"></div></div>
             ${account ? `<label class="switch-row"><input type="checkbox" id="a-archived" ${account.archived ? 'checked' : ''}><span>Arquivada${info(`Mantém o histórico, mas não aparece ao lançar.`)}</span></label>` : ''}
             <div class="form-actions">
@@ -905,6 +919,7 @@ function openAccountSheet(account) {
     if (account) {
         const adjust = $('#a-adjust', sheet);
         if (adjust) adjust.onclick = () => openBalanceAdjust(account);
+        $('#a-move', sheet).onclick = () => openMoveAccountSheet(account);
         $('#a-del', sheet).onclick = async () => {
             if (await confirmDialog(`Excluir a conta “${account.name}”? Contas com lançamentos só podem ser arquivadas.`, {okLabel: 'Excluir'}))
                 run(() => api(`/accounts/${account.id}`, {method: 'DELETE'}), 'Conta excluída');
@@ -1041,6 +1056,7 @@ async function renderRecurringPage() {
             : '<div class="card empty">Nenhum pagamento recorrente neste mês.</div>'}
         <h2 class="section-title">Regras</h2>
         ${sortBar('rules', ruleArr.mode, rules.length)}
+        ${rules.length > 1 ? `<button type="button" class="btn block" id="rules-many">${ico('pencil')} Editar várias</button>` : ''}
         <div class="list" data-order-list="rules">${ruleArr.items.map(r => (ruleArr.mode === 'manual' ? manualWrap(r.id, ruleRow(r), 'rules') : ruleRow(r))).join('')}
             <button class="row" id="new-rule"><span class="avatar" style="background:var(--primary-soft)">${ico('plus')}</span><span class="grow title">Novo pagamento recorrente</span></button></div></div>`;
     bindBack();
@@ -1050,6 +1066,8 @@ async function renderRecurringPage() {
     bindManual('rules', $('[data-order-list="rules"]'), ruleIds, ruleIds, renderRecurringPage);
     $$('[data-rule]').forEach(b => b.onclick = () => openRecurringSheet(rules.find(r => r.id === Number(b.dataset.rule))));
     $('#new-rule').onclick = () => openRecurringSheet(null);
+    const many = $('#rules-many');
+    if (many) many.onclick = () => openRulesEditSheet(ruleArr.items);
 }
 
 /* ---------- Purchases in installments ---------- */
@@ -1144,11 +1162,12 @@ function openPurchaseSheet(p) {
         ${p.list.length < p.count ? `<p class="small muted">${T('Algumas parcelas desta compra estão na lixeira.')}</p>` : ''}
         <div class="form-actions sub-actions">
             ${p.next ? `<button type="button" class="btn" id="p-pay-all">${T('Quitar tudo')}</button>` : ''}
+            ${p.next ? '<button type="button" class="btn" id="p-edit">Editar restantes</button>' : ''}
             ${p.next ? `<button type="button" class="btn danger" id="p-del-left">${T('Excluir restantes')}</button>` : ''}
             <button type="button" class="btn danger" id="p-del-all">${T('Excluir compra')}</button>
         </div>
         <div class="form-actions">
-            ${p.next ? `<button type="button" class="btn primary" id="p-pay-next">${T('Pagar parcela {} hoje').replace('{}', p.next.installmentNumber)}</button>` : ''}
+            ${p.next ? `<button type="button" class="btn primary" id="p-pay-next">${T('Pagar parcela {}').replace('{}', p.next.installmentNumber)}</button>` : ''}
         </div>`);
     $$('[data-inst]', sheet).forEach(b => b.onclick = () => {
         const t = p.list.find(x => x.id === Number(b.dataset.inst));
@@ -1166,13 +1185,12 @@ function openPurchaseSheet(p) {
     if (!p.next) return;
     $('#p-del-left', sheet).onclick = () => trash(p.pending.map(t => t.id),
         T('Mover as {} parcelas que faltam pagar para a lixeira? As pagas continuam.').replace('{}', p.pending.length), T('Parcelas movidas para a lixeira'));
-    $('#p-pay-next', sheet).onclick = () => run(() => api(`/expenses/${p.next.id}/pay`, {method: 'POST', body: {date: todayIso()}}),
-        T('Parcela {} paga').replace('{}', p.next.installmentNumber));
-    $('#p-pay-all', sheet).onclick = async () => {
-        if (!await confirmDialog(T('Marcar as {} parcelas que faltam ({}) como pagas hoje?').replace('{}', p.pending.length).replace('{}', moneyOf(acc, p.leftAmount)),
-            {okLabel: 'Quitar', danger: false})) return;
-        run(() => api('/expenses/batch', {method: 'POST', body: {ids: p.pending.map(t => t.id), action: 'MARK_PAID'}}), T('Compra quitada'));
-    };
+    $('#p-pay-next', sheet).onclick = () => openPaySheet({title: `${p.first.name} · ${p.next.installmentNumber}/${p.next.installmentTotal}`, entries: [p.next],
+        single: {amount: p.next.amount, accountId: p.next.accountId, methodId: p.next.paymentMethodId},
+        success: T('Parcela {} paga').replace('{}', p.next.installmentNumber)});
+    $('#p-edit', sheet).onclick = () => openEditSheet({entries: p.pending});
+    $('#p-pay-all', sheet).onclick = () => openPaySheet({title: T('Quitar tudo'), entries: p.pending, success: T('Compra quitada'),
+        sub: T('{} parcelas a pagar: {}. A data vira hoje.').replace('{}', p.pending.length).replace('{}', moneyOf(acc, p.leftAmount))});
 }
 
 /** "Todo mês", "A cada 3 meses"… */

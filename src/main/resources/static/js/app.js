@@ -686,19 +686,18 @@ function recurringDue() {
                 id: null, projected: true, key: `p${r.id}-${state.month}`, recurringId: r.id, name: r.name, type: r.type, status: 'PENDING',
                 amount: r.variableAmount ? null : r.amount, variableAmount: r.variableAmount,
                 dueDate: `${state.month}-${String(Math.min(r.dayOfMonth, new Date(y, m, 0).getDate())).padStart(2, '0')}`,
-                accountId: r.accountId, accountName: r.accountName, paymentMethodName: r.paymentMethodName,
-                categoryIcon: r.categoryIcon, categoryColor: r.categoryColor
+                accountId: r.accountId, accountName: r.accountName, paymentMethodId: r.paymentMethodId, paymentMethodName: r.paymentMethodName,
+                categoryId: r.categoryId, categoryName: r.categoryName, categoryIcon: r.categoryIcon, categoryColor: r.categoryColor
             }));
     }
     return items;
 }
 /** A pending recurring payment shaped like an entry, so it is listed (and sorted) together with the others. */
 function occAsTx(o) {
-    const rule = (state.rules || []).find(r => r.id === o.recurringId);
     return {
         occKey: o.key, occId: o.id, recurringId: o.recurringId, projected: !!o.projected, name: o.name, date: o.dueDate, type: o.type, status: 'PENDING', amount: o.amount ?? 0, amountUnknown: o.amount == null,
-        accountId: o.accountId, accountName: o.accountName, paymentMethodName: o.paymentMethodName,
-        categoryId: rule?.categoryId ?? null, categoryName: rule?.categoryName ?? null, categoryIcon: o.categoryIcon, categoryColor: o.categoryColor, tags: []
+        accountId: o.accountId, accountName: o.accountName, paymentMethodId: o.paymentMethodId, paymentMethodName: o.paymentMethodName,
+        categoryId: o.categoryId ?? null, categoryName: o.categoryName ?? null, categoryIcon: o.categoryIcon, categoryColor: o.categoryColor, tags: []
     };
 }
 
@@ -982,12 +981,13 @@ async function fetchDue(from, to, until) {
     return forecasts.flatMap(u => u.items.filter(i => i.kind === 'OCCURRENCE' && rules.has(i.recurringId)
         && currencyOfAccount(rules.get(i.recurringId).accountId) === u.currency
         && (!from || i.date >= from) && (!to || i.date <= to)).map(i => {
-        const r = rules.get(i.recurringId);
+        const r = rules.get(i.recurringId), cat = catById(i.categoryId); // this month may have its own account, method or category
         return {
             id: i.id, projected: i.id == null, key: i.id == null ? `p${r.id}-${i.date.slice(0, 7)}` : String(i.id), recurringId: r.id,
             name: i.name, type: i.type, status: 'PENDING', amount: i.amount, variableAmount: r.variableAmount, dueDate: i.date,
-            accountId: r.accountId, accountName: r.accountName, paymentMethodId: r.paymentMethodId, paymentMethodName: r.paymentMethodName,
-            categoryIcon: r.categoryIcon, categoryColor: r.categoryColor
+            accountId: i.accountId, accountName: i.accountName, paymentMethodId: i.paymentMethodId,
+            paymentMethodName: state.methods.find(m => m.id === i.paymentMethodId)?.name ?? null,
+            categoryId: i.categoryId, categoryName: cat?.name ?? null, categoryIcon: cat?.icon ?? null, categoryColor: cat?.color ?? null
         };
     }));
 }
@@ -1547,7 +1547,7 @@ function openTransactionSheet(item, prefill) {
             </div>
             <div class="form-actions">
                 ${editing ? '<button type="button" class="btn danger" id="f-del">Excluir</button>' : ''}
-                ${editing && !isTransfer && item.status === 'PENDING' ? `<button type="button" class="btn" id="f-pay">${item.type === 'INCOME' ? 'Receber hoje' : 'Pagar hoje'}</button>` : ''}
+                ${editing && !isTransfer && item.status === 'PENDING' ? `<button type="button" class="btn" id="f-pay">${item.type === 'INCOME' ? 'Receber' : 'Pagar'}</button>` : ''}
                 ${editing && !isTransfer && item.installmentTotal && item.installmentNumber < item.installmentTotal ? '<button type="button" class="btn danger" id="f-del-following">Excluir esta e as próximas</button>' : ''}
                 <button type="submit" class="btn primary">Salvar</button>
             </div>
@@ -1869,7 +1869,12 @@ function openTransactionSheet(item, prefill) {
                  undo: async () => { for (const id of ids) await api(`/trash/EXPENSE/${id}/restore`, {method: 'POST'}); }});
         };
         const pay = $('#f-pay', sheet);
-        if (pay) pay.onclick = () => run(() => api(`/expenses/${item.id}/pay`, {method: 'POST', body: {date: todayIso()}}), 'Marcado como pago hoje');
+        if (pay) pay.onclick = () => {
+            // what is already chosen on the form (another account, say) comes along
+            const typed = parseAmount($('#f-amount', sheet).value);
+            openPaySheet({title: item.name, entries: [item], single: {amount: typed > 0 ? typed : item.amount,
+                accountId: Number($('#f-account', sheet).value), methodId: nextId($('#f-method', sheet).value)}});
+        };
     }
 
     $('#tx-form', sheet).onsubmit = e => {

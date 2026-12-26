@@ -8,6 +8,7 @@ import com.kaic.expensetracker.model.TransactionType;
 import com.kaic.expensetracker.repository.AccountRepository;
 import com.kaic.expensetracker.repository.ExpenseRepository;
 import com.kaic.expensetracker.repository.PotRepository;
+import com.kaic.expensetracker.repository.RecurringOccurrenceRepository;
 import com.kaic.expensetracker.repository.RecurringPaymentRepository;
 import com.kaic.expensetracker.repository.TransferRepository;
 import org.springframework.http.HttpStatus;
@@ -32,13 +33,15 @@ public class AccountService {
     private final AccountRepository accountRepository;
     private final ExpenseRepository expenseRepository;
     private final RecurringPaymentRepository recurringPaymentRepository;
+    private final RecurringOccurrenceRepository occurrenceRepository;
     private final TransferRepository transferRepository;
     private final PotRepository potRepository;
     private final SettingsService settings;
     private final Clock clock;
 
     public AccountService(AccountRepository accountRepository, ExpenseRepository expenseRepository,
-                          RecurringPaymentRepository recurringPaymentRepository, TransferRepository transferRepository,
+                          RecurringPaymentRepository recurringPaymentRepository, RecurringOccurrenceRepository occurrenceRepository,
+                          TransferRepository transferRepository,
                           PotRepository potRepository, SettingsService settings, Clock clock) {
         this.clock = clock;
         this.settings = settings;
@@ -46,6 +49,7 @@ public class AccountService {
         this.accountRepository = accountRepository;
         this.expenseRepository = expenseRepository;
         this.recurringPaymentRepository = recurringPaymentRepository;
+        this.occurrenceRepository = occurrenceRepository;
         this.transferRepository = transferRepository;
     }
 
@@ -73,6 +77,13 @@ public class AccountService {
         public Draft(String name, AccountType type, String color, String icon, BigDecimal initialBalance,
                      Long parentId, boolean archived) {
             this(name, type, color, icon, initialBalance, parentId, archived, null, null, null, null);
+        }
+    }
+
+    /** Money moves between accounts as it is, so the new one must be in the same currency. */
+    public void requireSameCurrency(Account from, Account to) {
+        if (!currencyOf(from).equals(currencyOf(to))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A conta nova precisa ser da mesma moeda.");
         }
     }
 
@@ -170,7 +181,7 @@ public class AccountService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta conta tem partes (cofrinhos). Exclua ou mova-as antes.");
         }
         if (expenseRepository.countAllByAccountId(id) > 0 || transferRepository.countAllByAccountId(id) > 0
-                || recurringPaymentRepository.countByAccount(account) > 0) {
+                || recurringPaymentRepository.countByAccount(account) > 0 || occurrenceRepository.countByOwnAccount(account) > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Esta conta tem lançamentos, transferências ou pagamentos recorrentes (a lixeira conta). Arquive-a em vez de excluir.");
         }

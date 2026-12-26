@@ -299,11 +299,22 @@ export class Expenses {
                      where expense_id = ?1 and status = 'PAID'`, [id, this.db.now()]);
     }
 
-    pay(id, date) {
+    /** Paga um lancamento pendente. Pode sair de outra conta (da mesma moeda), de outra forma e com outro valor (juros, desconto). */
+    pay(id, body = {}) {
+        const amount = body.amount == null || body.amount === '' ? null : Number(body.amount);
+        const errors = {};
+        if (amount != null && (Number.isNaN(amount) || amount < 0.01)) errors.amount = 'O valor deve ser de pelo menos 0,01.';
+        else if (amount != null && amount > MAX_AMOUNT) errors.amount = 'O valor é alto demais.';
+        if (body.date != null && !isIsoDate(body.date)) errors.date = 'Data inválida.';
+        if (Object.keys(errors).length) throw invalid(errors);
         return this.db.tx(() => {
             const row = this.row(id);
             if (row.status !== 'PENDING') throw conflict('Este lançamento já está pago.');
-            this.db.run("update expenses set status = 'PAID', date = ?, updated_at = ? where id = ?", [date || this.today(), this.db.now(), id]);
+            if (body.accountId != null) this.catalog.requireSameCurrency(row.account_id, body.accountId);
+            if (body.paymentMethodId != null) this.catalog.method(body.paymentMethodId);
+            this.db.run("update expenses set status = 'PAID', date = ?, amount_cents = ?, account_id = ?, payment_method_id = ?, updated_at = ? where id = ?",
+                [body.date || this.today(), amount == null ? row.amount_cents : toCents(amount), body.accountId ?? row.account_id,
+                    body.paymentMethodId ?? row.payment_method_id, this.db.now(), id]);
             this.syncOccurrence(id);
             return this.get(id);
         });
@@ -360,7 +371,7 @@ export class Expenses {
             }
             case 'MARK_PAID': {
                 const pending = list.length ? live().filter(e => e.status === 'PENDING') : [];
-                this.db.tx(() => pending.forEach(e => this.pay(e.id, this.today())));
+                this.db.tx(() => pending.forEach(e => this.pay(e.id, {accountId, paymentMethodId})));
                 return {count: pending.length};
             }
             case 'SET_CATEGORY': {

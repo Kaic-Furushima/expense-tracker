@@ -42,7 +42,8 @@ const FROM_H2 = {
     },
     recurring_occurrences: {
         id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], recurring_id: 'recurring_id', occurrence_month: 'occurrence_month', due_date: 'due_date', status: 'status',
-        paid_date: 'paid_date', amount_cents: ['amount', 'cents'], expense_id: 'expense_id'
+        paid_date: 'paid_date', amount_cents: ['amount', 'cents'], expense_id: 'expense_id',
+        own_account_id: 'own_account_id', own_payment_method_id: 'own_payment_method_id', own_category_id: 'own_category_id'
     },
     pots: {
         id: 'id', uuid: 'uuid', updated_at: ['updated_at', 'ts'], name: 'name', color: 'color', icon: 'icon', goal_cents: ['goal', 'cents'], mode: 'mode',

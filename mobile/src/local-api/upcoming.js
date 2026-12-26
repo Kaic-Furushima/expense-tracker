@@ -68,7 +68,8 @@ export class Upcoming {
             startBalance: fromCents(startBalance), incoming: fromCents(incoming), outgoing: fromCents(outgoing),
             endBalance: fromCents(startBalance + incoming - outgoing), unknownAmounts: unknown,
             items: items.map(i => ({kind: i.kind, id: i.id, date: i.date, name: i.name, type: i.type, amount: fromCents(i.cents),
-                accountName: i.accountName, overdue: i.overdue, recurringId: i.recurringId ?? null}))
+                accountName: i.accountName, overdue: i.overdue, recurringId: i.recurringId ?? null,
+                accountId: i.accountId ?? null, paymentMethodId: i.paymentMethodId ?? null, categoryId: i.categoryId ?? null}))
         };
     }
 

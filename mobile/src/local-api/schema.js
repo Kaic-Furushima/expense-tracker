@@ -388,5 +388,14 @@ alter table wish_items add column undo_purchase_date text;
 alter table wish_items add column undo_pot_id integer;
 alter table wish_items add column undo_pot_cents integer;`;
 
-export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14];
+/**
+ * Conta, forma e categoria proprias de uma cobranca do pagamento recorrente (quando so aquele mes muda); nulo segue a regra.
+ * Aceita nulo de proposito, como as outras colunas novas.
+ */
+const V15 = `
+alter table recurring_occurrences add column own_account_id integer references accounts (id);
+alter table recurring_occurrences add column own_payment_method_id integer references payment_methods (id) on delete set null;
+alter table recurring_occurrences add column own_category_id integer references categories (id) on delete set null;`;
+
+export const MIGRATIONS = [V1, syncSchema(), V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15];
 export const SCHEMA_VERSION = MIGRATIONS.length;

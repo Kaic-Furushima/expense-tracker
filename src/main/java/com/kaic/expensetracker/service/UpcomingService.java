@@ -1,5 +1,7 @@
 package com.kaic.expensetracker.service;
 
+import com.kaic.expensetracker.model.Category;
+import com.kaic.expensetracker.model.PaymentMethod;
 import com.kaic.expensetracker.model.Account;
 import com.kaic.expensetracker.model.AccountType;
 import com.kaic.expensetracker.model.Expense;
@@ -38,13 +40,20 @@ public class UpcomingService {
 
     /**
      * One thing still to come. {@code amount} is null for a recurring payment of variable value; {@code recurringId}
-     * is the rule of a recurring payment (null for the other kinds).
+     * is the rule of a recurring payment, and the ids after it are the account, payment method and category this one uses
+     * (all null for the other kinds).
      */
     public record Item(Kind kind, Long id, LocalDate date, String name, TransactionType type, BigDecimal amount,
-                       String accountName, boolean overdue, Long recurringId) {
+                       String accountName, boolean overdue, Long recurringId, Long accountId, Long paymentMethodId, Long categoryId) {
         Item(Kind kind, Long id, LocalDate date, String name, TransactionType type, BigDecimal amount,
              String accountName, boolean overdue) {
-            this(kind, id, date, name, type, amount, accountName, overdue, null);
+            this(kind, id, date, name, type, amount, accountName, overdue, null, null, null, null);
+        }
+
+        private static Item recurring(Long id, LocalDate date, RecurringPayment rule, BigDecimal amount, boolean overdue,
+                                      Account account, PaymentMethod method, Category category) {
+            return new Item(Kind.OCCURRENCE, id, date, rule.getName(), rule.getType(), amount, account.getName(), overdue, rule.getId(),
+                    account.getId(), method == null ? null : method.getId(), category == null ? null : category.getId());
         }
     }
 
@@ -112,12 +121,12 @@ public class UpcomingService {
         // recurring payments: the pending occurrences, plus the ones of future months that do not exist yet
         for (RecurringOccurrence o : occurrences.findByStatusAndDueDateLessThanEqual(OccurrenceStatus.PENDING, end)) {
             RecurringPayment p = o.getRecurring();
-            if (!p.isActive() || (accountId != null && !accountId.equals(p.getAccount().getId()))) {
+            if (!p.isActive() || (accountId != null && !accountId.equals(o.account().getId()))) {
                 continue;
             }
-            all.add(new Item(Kind.OCCURRENCE, o.getId(), o.getDueDate(), p.getName(), p.getType(),
+            all.add(Item.recurring(o.getId(), o.getDueDate(), p,
                     o.getAmount() != null ? o.getAmount() : p.isVariableAmount() ? null : p.getAmount(),
-                    p.getAccount().getName(), o.getDueDate().isBefore(today), p.getId()));
+                    o.getDueDate().isBefore(today), o.account(), o.paymentMethod(), o.category()));
         }
         YearMonth current = YearMonth.from(today);
         for (RecurringPayment p : payments.findByActiveTrue()) {
@@ -130,8 +139,8 @@ public class UpcomingService {
                 if (!p.hits(m) || due.isAfter(end) || occurrences.existsByRecurringAndMonth(p, m.toString())) {
                     continue;
                 }
-                all.add(new Item(Kind.OCCURRENCE, null, due, p.getName(), p.getType(),
-                        p.isVariableAmount() ? null : p.getAmount(), p.getAccount().getName(), false, p.getId()));
+                all.add(Item.recurring(null, due, p, p.isVariableAmount() ? null : p.getAmount(), false,
+                        p.getAccount(), p.getPaymentMethod(), p.getCategory()));
             }
         }
 

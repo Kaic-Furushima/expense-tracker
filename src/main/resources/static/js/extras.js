@@ -128,13 +128,12 @@ function paintSelBar() {
     const bar = $('#sel-bar');
     if (!bar) return;
     const n = state.sel.items.size, saved = selectedTx().length;
-    const payable = saved || selectedOcc().some(t => !t.amountUnknown);
+    const payable = selectedTx().some(t => t.status === 'PENDING') || selectedOcc().some(t => !t.amountUnknown);
     bar.innerHTML = `<span class="sel-count">${n === 1 ? '1 selecionado' : n + ' selecionados'}</span>
         ${n ? selectionSum() : ''}
         <button class="chip" id="sel-all">Todos da lista</button>
         <button class="chip" data-batch="chart" ${n ? '' : 'disabled'}>${ico('trending')} Gráfico</button>
-        <button class="chip" data-batch="category" ${saved ? '' : 'disabled'}>Categoria</button>
-        <button class="chip" data-batch="account" ${saved ? '' : 'disabled'}>Conta</button>
+        <button class="chip" data-batch="edit" ${n ? '' : 'disabled'}>${ico('pencil')} Editar</button>
         <button class="chip" data-batch="tag" ${saved ? '' : 'disabled'}>Tag</button>
         <button class="chip" data-batch="paid" ${payable ? '' : 'disabled'}>Marcar como pago</button>
         <button class="chip danger" data-batch="delete" ${saved ? '' : 'disabled'}>${ico('trash')} Excluir</button>
@@ -156,23 +155,14 @@ function runBatch(kind) {
     const skippedOcc = selectedOcc().length;
     if (kind === 'paid') {
         // recurring payments with a value are paid today (one of a month still to come is created first); variable ones are left alone
-        const occ = selectedOcc().filter(t => !t.amountUnknown);
-        const left = skippedOcc - occ.length;
-        const total = n + occ.length;
-        return confirmDialog(`Marcar como pagos os lançamentos “a pagar” dos ${total} selecionados? A data vira hoje.${left
-            ? ` ${left === 1 ? '1 recorrente fica' : left + ' recorrentes ficam'} de fora (valor variável).` : ''}`, {okLabel: 'Marcar como pago', danger: false})
-            .then(ok => ok && run(async () => {
-                if (ids.length) await api('/expenses/batch', {method: 'POST', body: {ids, action: 'MARK_PAID'}});
-                for (const t of occ) {
-                    const id = t.occId ?? (await api(`/recurring/${t.recurringId}/occurrences?month=${t.date.slice(0, 7)}`, {method: 'POST'})).id;
-                    await api(`/recurring/occurrences/${id}/pay`, {method: 'POST', body: {date: todayIso()}});
-                }
-                state.sel.on = false; state.sel.items.clear();
-            }, 'Lançamentos marcados como pagos'));
+        const occ = selectedOcc().filter(t => !t.amountUnknown), entries = selectedTx().filter(t => t.status === 'PENDING');
+        const left = skippedOcc - occ.length, total = entries.length + occ.length;
+        return openPaySheet({title: 'Marcar como pago', entries, occ, success: 'Lançamentos marcados como pagos',
+            sub: `${total === 1 ? '1 lançamento a pagar' : total + ' lançamentos a pagar'}. A data vira hoje.`,
+            note: left ? `${left === 1 ? '1 recorrente fica' : left + ' recorrentes ficam'} de fora (valor variável).` : ''});
     }
+    if (kind === 'edit') return openEditSheet({entries: selectedTx(), occ: selectedOcc()});
     if (!n) return;
-    const kinds = new Set(selectedTx().map(t => kindOf(t.type)));
-    if (kind === 'category' && kinds.size > 1) return toast('Selecione só despesas ou só receitas para mudar a categoria.');
     if (skippedOcc) toast(`${skippedOcc === 1 ? '1 recorrente fica' : skippedOcc + ' recorrentes ficam'} de fora: edite pela recorrência.`);
     if (kind === 'delete') {
         return confirmDialog(`Mover ${n === 1 ? '1 lançamento' : n + ' lançamentos'} para a lixeira?`, {okLabel: 'Mover para a lixeira'}).then(ok => {
@@ -185,23 +175,194 @@ function runBatch(kind) {
                 undo: async () => { for (const id of deleted) await api(`/trash/EXPENSE/${id}/restore`, {method: 'POST'}); }});
         });
     }
-    const sheet = openSheet(`<h2>${kind === 'category' ? 'Mudar a categoria' : kind === 'account' ? 'Mudar a conta' : 'Adicionar uma tag'}</h2>
+    const sheet = openSheet(`<h2>Adicionar uma tag</h2>
         <p class="small muted sheet-sub">Vale para os ${n} lançamentos selecionados.</p>
         <form id="batch-form" novalidate>
-            ${kind === 'category' ? `<div class="field"><label for="b-value">Nova categoria</label><select id="b-value"><option value="">Sem categoria</option>${orderedCategories([...kinds][0]).map(c =>
-                `<option value="${c.id}">${esc(catOptionLabel(c))}</option>`).join('')}</select></div>` : ''}
-            ${kind === 'account' ? `<div class="field"><label for="b-value">Nova conta</label><select id="b-value">${accountOptions(defaultAccountId())}</select></div>` : ''}
-            ${kind === 'tag' ? '<div class="field"><label for="b-value">Tag</label><input id="b-value" maxlength="40" placeholder="#reembolso" autocomplete="off"></div>' : ''}
+            <div class="field"><label for="b-value">Tag</label><input id="b-value" maxlength="40" placeholder="#reembolso" autocomplete="off"></div>
             <div class="form-actions"><button type="button" class="btn" id="b-cancel">Cancelar</button><button type="submit" class="btn primary">Aplicar</button></div>
         </form>`);
     $('#b-cancel', sheet).onclick = closeSheet;
     $('#batch-form', sheet).onsubmit = e => {
         e.preventDefault();
         const value = $('#b-value', sheet).value.trim();
-        if (kind === 'tag' && !value) return toast('Informe a tag.');
-        const body = kind === 'category' ? {action: 'SET_CATEGORY', categoryId: value ? Number(value) : null}
-            : kind === 'account' ? {action: 'SET_ACCOUNT', accountId: Number(value)} : {action: 'ADD_TAG', tag: value};
-        batchAction(body, 'Lançamentos atualizados');
+        if (!value) return toast('Informe a tag.');
+        batchAction({action: 'ADD_TAG', tag: value}, 'Lançamentos atualizados');
+    };
+}
+
+/* ---------- Paying with another account, and changing several at once ---------- */
+const currenciesOf = list => new Set(list.map(t => currencyOfAccount(t.accountId)));
+const ruleIdsOf = occ => [...new Set(occ.map(t => t.recurringId))];
+
+/** The installments still to pay that come after these ones, in the same purchases. */
+function nextInstallments(entries) {
+    const given = new Set(entries.map(t => t.id)), first = new Map();
+    entries.filter(t => t.installmentGroup).forEach(t =>
+        first.set(t.installmentGroup, Math.min(first.get(t.installmentGroup) ?? Infinity, t.installmentNumber)));
+    return state.pendingAll.filter(t => first.has(t.installmentGroup) && t.installmentNumber > first.get(t.installmentGroup) && !given.has(t.id)).map(t => t.id);
+}
+
+/** The id of a recurring payment of one month (created now when the month is still to come). */
+const occurrenceId = async t => t.occId ?? (await api(`/recurring/${t.recurringId}/occurrences?month=${t.date.slice(0, 7)}`, {method: 'POST'})).id;
+
+/**
+ * Changes the account, method and/or category of entries, of recurring rules (which counts for all that is not paid yet and the
+ * next months) and of single recurring payments (only that month).
+ */
+async function changeMany(ids, ruleIds, {accountId, paymentMethodId, categoryId}, occIds = []) {
+    const steps = [];
+    if (accountId !== undefined) steps.push({action: 'SET_ACCOUNT', accountId});
+    if (paymentMethodId !== undefined) steps.push({action: 'SET_PAYMENT_METHOD', paymentMethodId});
+    if (categoryId !== undefined) steps.push({action: 'SET_CATEGORY', categoryId});
+    for (const step of steps) {
+        if (ruleIds.length) await api('/recurring/batch', {method: 'POST', body: {ids: ruleIds, ...step}});
+        if (occIds.length) await api('/recurring/occurrences/batch', {method: 'POST', body: {ids: occIds, ...step}});
+        for (let i = 0; i < ids.length; i += 500) await api('/expenses/batch', {method: 'POST', body: {ids: ids.slice(i, i + 500), ...step}});
+    }
+}
+
+/**
+ * Pays entries and recurring payments, choosing where the money leaves from. With `single` (its amount, account and method) the
+ * date and the amount can change too; several at once are paid today and keep each one's account unless another is chosen.
+ * When something changes, a switch offers to use it on the next ones: the other installments to pay and the recurring rules.
+ */
+function openPaySheet({title, sub = '', note = '', entries = [], occ = [], single = null, success = null}) {
+    const all = [...entries, ...occ], income = all.every(t => t.type === 'INCOME');
+    const codes = currenciesOf(all), currency = codes.size === 1 ? [...codes][0] : null;
+    const next = nextInstallments(entries), ruleIds = ruleIdsOf(occ);
+    const each = '<option value="">Manter a de cada um</option>';
+    const sheet = openSheet(`<h2>${esc(title)}</h2>
+        ${sub ? `<p class="small muted sheet-sub">${esc(sub)}</p>` : ''}${note ? `<p class="small muted">${esc(note)}</p>` : ''}
+        <form id="pay-form" novalidate>
+            ${single ? `<input class="amount-input" id="pay-amount" inputmode="numeric" placeholder="0,00" autocomplete="off" value="${moneyText(single.amount)}" aria-label="Valor">
+            ${dateField('pay-date', todayIso(), income ? 'Data do recebimento' : 'Data do pagamento')}` : ''}
+            <div class="grid2">
+                <div class="field"><label for="pay-account">Conta</label><select id="pay-account">${single ? '' : each}${single || currency ? accountOptions(single?.accountId, {currency}) : ''}</select></div>
+                <div class="field"><label for="pay-method">Forma de pagamento</label><select id="pay-method">${single ? '' : each}${options(state.methods, single?.methodId, {none: single && !single.methodId ? '—' : null})}</select></div>
+            </div>
+            <label class="switch-row" id="pay-follow-row" hidden><input type="checkbox" id="pay-follow"><span>Usar também nas próximas cobranças</span></label>
+            <div class="form-actions"><button type="button" class="btn" id="pay-cancel">Cancelar</button>
+                <button type="submit" class="btn primary">${income ? 'Receber' : 'Pagar'}</button></div>
+        </form>`);
+    const dateValue = single ? bindDate(sheet, 'pay-date') : todayIso;
+    if (single) bindAmountInput($('#pay-amount', sheet));
+    const account = $('#pay-account', sheet), method = $('#pay-method', sheet);
+    const changes = () => {
+        const accountId = nextId(account.value), paymentMethodId = nextId(method.value);
+        return {...(accountId && all.some(t => t.accountId !== accountId) ? {accountId} : {}),
+            ...(paymentMethodId && all.some(t => t.paymentMethodId !== paymentMethodId) ? {paymentMethodId} : {})};
+    };
+    const paint = () => { $('#pay-follow-row', sheet).hidden = !(next.length || ruleIds.length) || !Object.keys(changes()).length; };
+    account.onchange = method.onchange = paint;
+    paint();
+    $('#pay-cancel', sheet).onclick = closeSheet;
+    $('#pay-form', sheet).onsubmit = e => {
+        e.preventDefault();
+        const amount = single ? parseAmount($('#pay-amount', sheet).value) : null, date = dateValue();
+        if (single && !(amount > 0)) return toast('Informe um valor maior que zero.');
+        if (!date) return toast('Informe uma data válida.');
+        const chosen = {accountId: nextId(account.value), paymentMethodId: nextId(method.value)};
+        const follow = $('#pay-follow', sheet).checked ? changes() : {};
+        run(async () => {
+            if (single) await api(`/expenses/${entries[0].id}/pay`, {method: 'POST', body: {date, amount, ...chosen}});
+            else if (entries.length) await api('/expenses/batch', {method: 'POST', body: {ids: entries.map(t => t.id), action: 'MARK_PAID', ...chosen}});
+            for (const t of occ) {
+                await api(`/recurring/occurrences/${await occurrenceId(t)}/pay`, {method: 'POST', body: {date, ...chosen}});
+            }
+            await changeMany(next, ruleIds, follow);
+            state.sel.on = false; state.sel.items.clear();
+        }, success || (income ? 'Recebimento registrado' : 'Pagamento registrado'));
+    };
+}
+
+/**
+ * Edits the account, payment method and category of everything given at once; what is left on "Não mudar" stays as each one has it.
+ * For recurring payments and installments a switch chooses between only these and also the next ones. `rules`: whole recurring
+ * payments (from their page), which always count for the next ones.
+ */
+function openEditSheet({entries = [], occ = [], rules = []}) {
+    const all = [...entries, ...occ, ...rules], codes = currenciesOf(all), kinds = new Set(all.map(t => kindOf(t.type)));
+    const next = nextInstallments(entries), keep = '<option value="">Não mudar</option>';
+    const sheet = openSheet(`<h2>Editar</h2>
+        <p class="small muted sheet-sub">${rules.length ? (all.length === 1 ? 'Vale para 1 pagamento recorrente.' : `Vale para ${all.length} pagamentos recorrentes.`)
+            : all.length === 1 ? 'Vale para 1 lançamento.' : `Vale para ${all.length} lançamentos.`}</p>
+        <form id="edit-form" novalidate>
+            <div class="field"><label for="e-account">Conta</label><select id="e-account" ${codes.size > 1 ? 'disabled' : ''}>${keep}${codes.size > 1 ? '' : accountOptions(null, {currency: [...codes][0]})}</select>
+                ${codes.size > 1 ? '<span class="small muted">Para mudar a conta, selecione só cobranças da mesma moeda.</span>' : ''}</div>
+            <div class="field"><label for="e-method">Forma de pagamento</label><select id="e-method">${keep}<option value="0">Sem forma de pagamento</option>${options(state.methods, null)}</select></div>
+            <div class="field"><label for="e-category">Categoria</label><select id="e-category" ${kinds.size > 1 ? 'disabled' : ''}>${keep}${kinds.size > 1 ? '' : `<option value="0">Sem categoria</option>${
+                orderedCategories([...kinds][0]).map(c => `<option value="${c.id}">${esc(catOptionLabel(c))}</option>`).join('')}`}</select>
+                ${kinds.size > 1 ? '<span class="small muted">Para mudar a categoria, selecione só despesas ou só receitas.</span>' : ''}</div>
+            ${occ.length || next.length ? `<label class="switch-row"><input type="checkbox" id="e-next"><span>Mudar também os próximos<br>
+                <span class="small muted">${occ.length ? 'Desmarcado, muda só os selecionados. Marcado, muda tudo que falta pagar destes recorrentes e os próximos meses.'
+                    : 'Desmarcado, muda só os selecionados. Marcado, muda também as parcelas seguintes.'}</span></span></label>` : ''}
+            ${rules.length ? '<p class="small muted">Vale para o que falta pagar e para os próximos meses.</p>' : ''}
+            <div class="form-actions"><button type="button" class="btn" id="e-cancel">Cancelar</button><button type="submit" class="btn primary">Salvar</button></div>
+        </form>`);
+    $('#e-cancel', sheet).onclick = closeSheet;
+    $('#edit-form', sheet).onsubmit = e => {
+        e.preventDefault();
+        const change = {}, read = (id, field) => { const v = $(id, sheet).value; if (v !== '') change[field] = Number(v) || null; };
+        read('#e-account', 'accountId');
+        read('#e-method', 'paymentMethodId');
+        read('#e-category', 'categoryId');
+        if (!Object.keys(change).length) return toast('Escolha o que mudar.');
+        const follow = !!$('#e-next', sheet)?.checked;
+        // a single month without its own value follows the rule, so it cannot be left empty on its own
+        if (occ.length && !follow && Object.values(change).includes(null)) return toast('Para tirar a forma ou a categoria de um recorrente, marque “Mudar também os próximos”.');
+        run(async () => {
+            const occIds = [];
+            if (!follow) for (const t of occ) occIds.push(await occurrenceId(t));
+            await changeMany([...entries.map(t => t.id), ...(follow ? next : [])], [...rules.map(r => r.id), ...(follow ? ruleIdsOf(occ) : [])], change, occIds);
+            state.sel.on = false; state.sel.items.clear();
+        }, rules.length ? 'Pagamentos recorrentes atualizados' : 'Lançamentos atualizados');
+    };
+}
+
+/** Moves what an account still has to pay or receive (recurring rules and pending entries) to another one; what was paid stays. */
+function openMoveAccountSheet(account) {
+    const rules = (state.rules || []).filter(r => r.accountId === account.id), pending = state.pendingAll.filter(t => t.accountId === account.id);
+    const targets = accountOptions(null, {exclude: account.id, currency: currencyOfAccount(account.id)});
+    if (!rules.length && !pending.length) return toast('Esta conta não tem recorrentes nem nada a pagar.');
+    if (!targets) return toast('Não há outra conta na mesma moeda.');
+    const sheet = openSheet(`<h2>Passar cobranças para outra conta</h2>
+        <p class="small muted sheet-sub">${esc(account.name)}</p>
+        <form id="move-form" novalidate>
+            <div class="field"><label for="m-to">Nova conta</label><select id="m-to">${targets}</select></div>
+            ${rules.length ? `<label class="switch-row"><input type="checkbox" id="m-rules" checked><span>Pagamentos recorrentes (${rules.length})</span></label>` : ''}
+            ${pending.length ? `<label class="switch-row"><input type="checkbox" id="m-pending" checked><span>Lançamentos e parcelas a pagar (${pending.length})</span></label>` : ''}
+            <p class="small muted">O que já foi pago continua nesta conta.</p>
+            <div class="form-actions"><button type="button" class="btn" id="m-cancel">Cancelar</button><button type="submit" class="btn primary">Mudar</button></div>
+        </form>`);
+    $('#m-cancel', sheet).onclick = closeSheet;
+    $('#move-form', sheet).onsubmit = e => {
+        e.preventDefault();
+        const ruleIds = $('#m-rules', sheet)?.checked ? rules.map(r => r.id) : [];
+        const ids = $('#m-pending', sheet)?.checked ? pending.map(t => t.id) : [];
+        if (!ruleIds.length && !ids.length) return toast('Nada marcado');
+        const accountId = Number($('#m-to', sheet).value);
+        run(() => changeMany(ids, ruleIds, {accountId}), {text: 'Cobranças passadas para a outra conta',
+            undo: () => changeMany(ids, ruleIds, {accountId: account.id})});
+    };
+}
+
+/** Recurring payments page: marks which ones to edit together. */
+function openRulesEditSheet(rules) {
+    const sheet = openSheet(`<h2>Editar várias</h2>
+        <form id="rules-form" novalidate>
+            <button type="button" class="chip" id="rc-all">Marcar todas</button>
+            <div style="margin:10px 0">${rules.map(r => `<label class="switch-row"><input type="checkbox" data-pick="${r.id}">
+                <span class="grow">${esc(r.name)}<br><span class="small muted">${[r.accountName, r.paymentMethodName, r.categoryName].filter(Boolean).map(esc).join(' · ')}</span></span></label>`).join('')}</div>
+            <div class="form-actions"><button type="button" class="btn" id="rc-cancel">Cancelar</button><button type="submit" class="btn primary">Editar</button></div>
+        </form>`);
+    const boxes = $$('[data-pick]', sheet);
+    $('#rc-all', sheet).onclick = () => boxes.forEach(b => { b.checked = true; });
+    $('#rc-cancel', sheet).onclick = closeSheet;
+    $('#rules-form', sheet).onsubmit = e => {
+        e.preventDefault();
+        const picked = rules.filter(r => boxes.some(b => b.checked && Number(b.dataset.pick) === r.id));
+        if (!picked.length) return toast('Marque pelo menos um pagamento.');
+        openEditSheet({rules: picked});
     };
 }
 

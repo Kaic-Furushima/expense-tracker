@@ -236,10 +236,16 @@ public class ExpenseService {
     /** Marks the pending ones among the given transactions as paid today; the others are left alone. */
     @Transactional
     public int markPaidAll(Collection<Long> ids) {
+        return markPaidAll(ids, e -> { });
+    }
+
+    /** The same, changing something on each one as it is paid (the account it leaves from, for example). */
+    @Transactional
+    public int markPaidAll(Collection<Long> ids, Consumer<Expense> change) {
         int count = 0;
         for (Expense e : expenseRepository.findAllById(ids)) {
             if (!e.isPaid()) {
-                markPaid(e.getId(), LocalDate.now(clock));
+                markPaid(e.getId(), LocalDate.now(clock), change);
                 count++;
             }
         }
@@ -310,11 +316,18 @@ public class ExpenseService {
     /** Marks a pending transaction as paid on the given date (today by default). */
     @Transactional
     public Expense markPaid(Long id, LocalDate date) {
+        return markPaid(id, date, e -> { });
+    }
+
+    /** The same, with a change made as it is paid: another account, payment method or amount. */
+    @Transactional
+    public Expense markPaid(Long id, LocalDate date, Consumer<Expense> change) {
         Expense expense = expenseRepository.findById(id).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Lançamento não encontrado: " + id));
         if (expense.isPaid()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este lançamento já está pago.");
         }
+        change.accept(expense);
         expense.setStatus(ExpenseStatus.PAID);
         expense.setDate(date == null ? LocalDate.now(clock) : date);
         return update(expense);

@@ -42,6 +42,7 @@ import java.time.YearMonth;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 @RestController
 @RequestMapping("/expenses")
@@ -123,7 +124,7 @@ public class ExpenseController {
                 List<Long> deleted = expenseService.deleteAllOf(ids);
                 return Map.of("count", deleted.size(), "ids", deleted);
             case "MARK_PAID":
-                return Map.of("count", expenseService.markPaidAll(ids));
+                return Map.of("count", expenseService.markPaidAll(ids, payingWith(null, request.accountId(), request.paymentMethodId())));
             case "SET_CATEGORY": {
                 Category category = request.categoryId() == null ? null : categoryService.getOrThrow(request.categoryId());
                 return Map.of("count", expenseService.updateAll(ids, e -> {
@@ -209,10 +210,29 @@ public class ExpenseController {
         return ExpenseResponse.fromEntity(expenseService.update(expense));
     }
 
-    /** Marks a pending transaction as paid (on the given date, today by default). */
+    /**
+     * Marks a pending transaction as paid (on the given date, today by default). It may leave from another account (of the
+     * same currency), use another payment method or have another amount (a late fee, a discount).
+     */
     @PostMapping("/{id}/pay")
-    public ExpenseResponse pay(@PathVariable Long id, @RequestBody(required = false) PayRequest request) {
-        return ExpenseResponse.fromEntity(expenseService.markPaid(id, request == null ? null : request.date()));
+    public ExpenseResponse pay(@PathVariable Long id, @Valid @RequestBody(required = false) PayRequest request) {
+        PayRequest body = request == null ? new PayRequest(null, null, null, null) : request;
+        return ExpenseResponse.fromEntity(expenseService.markPaid(id, body.date(),
+                payingWith(body.amount(), body.accountId(), body.paymentMethodId())));
+    }
+
+    /** What changes on a transaction as it is paid; null keeps what it has. */
+    private Consumer<Expense> payingWith(BigDecimal amount, Long accountId, Long paymentMethodId) {
+        Account account = accountId == null ? null : accountService.getOrThrow(accountId);
+        PaymentMethod method = paymentMethodId == null ? null : paymentMethodService.getOrThrow(paymentMethodId);
+        return e -> {
+            if (account != null) {
+                accountService.requireSameCurrency(e.getAccount(), account);
+                e.setAccount(account);
+            }
+            if (method != null) e.setPaymentMethod(method);
+            if (amount != null) e.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
+        };
     }
 
     /**
@@ -259,7 +279,10 @@ public class ExpenseController {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "Lançamento não encontrado: " + id);
     }
 
-    public record PayRequest(LocalDate date) {
+    public record PayRequest(LocalDate date,
+                             @DecimalMin(value = "0.01", message = "O valor deve ser de pelo menos 0,01.")
+                             @DecimalMax(value = "999999999.99", message = "O valor é alto demais.") BigDecimal amount,
+                             Long accountId, Long paymentMethodId) {
     }
 
     public record ExpenseRequest(

@@ -5,6 +5,7 @@ import com.kaic.expensetracker.model.TransactionType;
 import com.kaic.expensetracker.repository.BudgetRepository;
 import com.kaic.expensetracker.repository.CategoryRepository;
 import com.kaic.expensetracker.repository.ExpenseRepository;
+import com.kaic.expensetracker.repository.RecurringOccurrenceRepository;
 import com.kaic.expensetracker.repository.RecurringPaymentRepository;
 import com.kaic.expensetracker.repository.WishItemRepository;
 import org.springframework.http.HttpStatus;
@@ -23,18 +24,21 @@ public class CategoryService {
     private final ExpenseRepository expenseRepository;
     private final BudgetRepository budgetRepository;
     private final RecurringPaymentRepository recurringPaymentRepository;
+    private final RecurringOccurrenceRepository occurrenceRepository;
     private final WishItemRepository wishItemRepository;
 
     public CategoryService(CategoryRepository categoryRepository,
                            ExpenseRepository expenseRepository,
                            BudgetRepository budgetRepository,
                            RecurringPaymentRepository recurringPaymentRepository,
+                           RecurringOccurrenceRepository occurrenceRepository,
                            WishItemRepository wishItemRepository) {
         this.wishItemRepository = wishItemRepository;
         this.categoryRepository = categoryRepository;
         this.expenseRepository = expenseRepository;
         this.budgetRepository = budgetRepository;
         this.recurringPaymentRepository = recurringPaymentRepository;
+        this.occurrenceRepository = occurrenceRepository;
     }
 
     public List<Category> findAll() {
@@ -135,6 +139,7 @@ public class CategoryService {
         categoryRepository.detachChildren(category);
         expenseRepository.detachCategory(id);
         recurringPaymentRepository.detachCategory(category);
+        occurrenceRepository.detachCategory(category);
         wishItemRepository.detachCategory(category);
         budgetRepository.deleteByCategory(category);
         categoryRepository.delete(category);

@@ -114,7 +114,7 @@ function registerRoutes(r, {db, settings, catalog, expenses, transfers, invoices
     r.get('/expenses/:id', ({params}) => expenses.get(Number(params.id)));
     r.post('/expenses', ({body}) => created(expenses.create(body ?? {})));
     r.put('/expenses/:id', ({params, body}) => expenses.update(Number(params.id), body ?? {}));
-    r.post('/expenses/:id/pay', ({params, body}) => expenses.pay(Number(params.id), body?.date));
+    r.post('/expenses/:id/pay', ({params, body}) => expenses.pay(Number(params.id), body ?? {}));
     r.delete('/expenses/:id', ({params, query}) => {
         const id = Number(params.id);
         expenses.row(id); // 404 se nao existe
@@ -132,6 +132,8 @@ function registerRoutes(r, {db, settings, catalog, expenses, transfers, invoices
     // pagamentos recorrentes
     r.get('/recurring', () => recurring.rules());
     r.post('/recurring', ({body}) => created(recurring.create(body ?? {})));
+    r.post('/recurring/batch', ({body}) => recurring.batch(body ?? {}));
+    r.post('/recurring/occurrences/batch', ({body}) => recurring.batchOccurrences(body ?? {}));
     r.get('/recurring/occurrences', ({query}) => recurring.occurrencesOf(query.month || thisMonth(db)));
     r.post('/recurring/:id/occurrences', ({params, query}) => recurring.occurrenceFor(Number(params.id), query.month));
     r.post('/recurring/occurrences/:id/pay', ({params, body}) => recurring.pay(Number(params.id), body ?? {}));

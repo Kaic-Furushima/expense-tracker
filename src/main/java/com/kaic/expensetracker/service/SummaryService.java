@@ -95,7 +95,7 @@ public class SummaryService {
         BigDecimal pendingIncome = amount(scoped, true, false);
         BigDecimal pendingExpense = amount(scoped, false, false);
         for (RecurringOccurrence o : occurrenceRepository.findByMonthOrderByDueDateAscIdAsc(month.toString())) {
-            Long occurrenceAccount = o.getRecurring().getAccount().getId();
+            Long occurrenceAccount = o.account().getId();
             boolean inScope = accountId == null ? view.equals(currencies.get(occurrenceAccount)) : accountId.equals(occurrenceAccount);
             if (!o.getRecurring().isActive() || o.getStatus() != OccurrenceStatus.PENDING || o.getAmount() == null || !inScope) {
                 continue;

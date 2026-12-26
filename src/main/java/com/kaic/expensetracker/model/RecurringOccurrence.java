@@ -44,4 +44,29 @@ public class RecurringOccurrence extends TrackedEntity {
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "expense_id")
     private Expense expense;
+
+    /** What only this occurrence uses, when just this month was changed; null follows the rule. */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "own_account_id")
+    private Account ownAccount;
+
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "own_payment_method_id")
+    private PaymentMethod ownPaymentMethod;
+
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "own_category_id")
+    private Category ownCategory;
+
+    public Account account() {
+        return ownAccount == null ? recurring.getAccount() : ownAccount;
+    }
+
+    public PaymentMethod paymentMethod() {
+        return ownPaymentMethod == null ? recurring.getPaymentMethod() : ownPaymentMethod;
+    }
+
+    public Category category() {
+        return ownCategory == null ? recurring.getCategory() : ownCategory;
+    }
 }

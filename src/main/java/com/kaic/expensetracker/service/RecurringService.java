@@ -123,6 +123,83 @@ public class RecurringService {
         return saved;
     }
 
+    /**
+     * Changes the account, payment method or category of several rules at once. It counts for the payments not made yet and
+     * the next ones (they follow the rule); what was already paid stays as it was. The new account must be of the same currency.
+     */
+    @Transactional
+    public int batch(List<Long> ids, String action, Long categoryId, Long accountId, Long paymentMethodId) {
+        ScheduleLock.hold();
+        if (ids == null || ids.isEmpty() || ids.size() > ExpenseService.MAX_BATCH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecione de 1 a 500 pagamentos recorrentes.");
+        }
+        List<RecurringPayment> rules = ids.stream().map(this::getOrThrow).toList();
+        switch (action == null ? "" : action.toUpperCase()) {
+            case "SET_ACCOUNT" -> {
+                if (accountId == null) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe a conta.");
+                }
+                var account = accountService.getOrThrow(accountId);
+                rules.forEach(r -> accountService.requireSameCurrency(r.getAccount(), account));
+                rules.forEach(r -> r.setAccount(account));
+            }
+            case "SET_PAYMENT_METHOD" -> {
+                var method = paymentMethodId == null ? null : paymentMethodService.getOrThrow(paymentMethodId);
+                rules.forEach(r -> r.setPaymentMethod(method));
+            }
+            case "SET_CATEGORY" -> {
+                Category category = categoryId == null ? null : categoryService.getOrThrow(categoryId);
+                rules.forEach(r -> categoryService.requireKind(category, r.getType()));
+                rules.forEach(r -> r.setCategory(category));
+            }
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ação desconhecida: " + action);
+        }
+        payments.saveAll(rules);
+        // a pending occurrence that had its own value follows the rule again
+        rules.forEach(r -> occurrences.findByRecurring(r).stream().filter(o -> o.getStatus() == OccurrenceStatus.PENDING).forEach(o -> {
+            switch (action.toUpperCase()) {
+                case "SET_ACCOUNT" -> o.setOwnAccount(null);
+                case "SET_PAYMENT_METHOD" -> o.setOwnPaymentMethod(null);
+                default -> o.setOwnCategory(null);
+            }
+        }));
+        return rules.size();
+    }
+
+    /**
+     * Changes the account, payment method or category of these occurrences only; the other months keep following the rule. Null
+     * follows the rule again. The ones already paid are left alone (their transaction is what can be edited).
+     */
+    @Transactional
+    public int batchOccurrences(List<Long> ids, String action, Long categoryId, Long accountId, Long paymentMethodId) {
+        ScheduleLock.hold();
+        if (ids == null || ids.isEmpty() || ids.size() > ExpenseService.MAX_BATCH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecione de 1 a 500 pagamentos recorrentes.");
+        }
+        List<RecurringOccurrence> open = ids.stream().map(this::getOccurrence).filter(o -> o.getStatus() != OccurrenceStatus.PAID).toList();
+        switch (action == null ? "" : action.toUpperCase()) {
+            case "SET_ACCOUNT" -> {
+                var account = accountId == null ? null : accountService.getOrThrow(accountId);
+                if (account != null) {
+                    open.forEach(o -> accountService.requireSameCurrency(o.account(), account));
+                }
+                open.forEach(o -> o.setOwnAccount(account));
+            }
+            case "SET_PAYMENT_METHOD" -> {
+                var method = paymentMethodId == null ? null : paymentMethodService.getOrThrow(paymentMethodId);
+                open.forEach(o -> o.setOwnPaymentMethod(method));
+            }
+            case "SET_CATEGORY" -> {
+                Category category = categoryId == null ? null : categoryService.getOrThrow(categoryId);
+                open.forEach(o -> categoryService.requireKind(category, o.getRecurring().getType()));
+                open.forEach(o -> o.setOwnCategory(category));
+            }
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ação desconhecida: " + action);
+        }
+        occurrences.saveAll(open);
+        return open.size();
+    }
+
     /** How many live transactions this rule has created (paid occurrences whose transaction is not in the trash). */
     public long createdCount(RecurringPayment payment) {
         return occurrences.countByRecurringAndExpenseIsNotNull(payment);
@@ -301,9 +378,9 @@ public class RecurringService {
         expense.setAmount(value.setScale(2, RoundingMode.HALF_UP));
         expense.setDate(date);
         expense.setType(rule.getType());
-        expense.setCategory(rule.getCategory());
-        expense.setAccount(accountId == null ? rule.getAccount() : accountService.getOrThrow(accountId));
-        expense.setPaymentMethod(paymentMethodId == null ? rule.getPaymentMethod() : paymentMethodService.getOrThrow(paymentMethodId));
+        expense.setCategory(occurrence.category());
+        expense.setAccount(accountId == null ? occurrence.account() : accountService.getOrThrow(accountId));
+        expense.setPaymentMethod(paymentMethodId == null ? occurrence.paymentMethod() : paymentMethodService.getOrThrow(paymentMethodId));
         Expense saved = expenseService.save(expense);
 
         occurrence.setStatus(OccurrenceStatus.PAID);

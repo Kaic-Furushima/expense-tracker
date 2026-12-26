@@ -1,6 +1,9 @@
 package com.kaic.expensetracker.controller;
 
+import com.kaic.expensetracker.model.Account;
+import com.kaic.expensetracker.model.Category;
 import com.kaic.expensetracker.model.OccurrenceStatus;
+import com.kaic.expensetracker.model.PaymentMethod;
 import com.kaic.expensetracker.model.RecurringOccurrence;
 import com.kaic.expensetracker.model.RecurringPayment;
 import com.kaic.expensetracker.model.TransactionType;
@@ -29,6 +32,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 
 /** Recurring payments and their monthly occurrences. */
 @RestController
@@ -55,6 +59,21 @@ public class RecurringController {
     @PutMapping("/{id}")
     public RecurringResponse update(@PathVariable Long id, @Valid @RequestBody RecurringRequest request) {
         return respond(service.update(id, request.toDraft()));
+    }
+
+    /** Changes several rules at once: SET_ACCOUNT, SET_PAYMENT_METHOD or SET_CATEGORY (a null id clears the last two). */
+    @PostMapping("/batch")
+    public Map<String, Object> batch(@RequestBody BatchRequest request) {
+        return Map.of("count", service.batch(request.ids(), request.action(), request.categoryId(), request.accountId(), request.paymentMethodId()));
+    }
+
+    /** The same for single occurrences: only these change, the other months keep following the rule (null follows it again). */
+    @PostMapping("/occurrences/batch")
+    public Map<String, Object> batchOccurrences(@RequestBody BatchRequest request) {
+        return Map.of("count", service.batchOccurrences(request.ids(), request.action(), request.categoryId(), request.accountId(), request.paymentMethodId()));
+    }
+
+    public record BatchRequest(List<Long> ids, String action, Long categoryId, Long accountId, Long paymentMethodId) {
     }
 
     @DeleteMapping("/{id}")
@@ -153,17 +172,23 @@ public class RecurringController {
     public record OccurrenceResponse(Long id, Long recurringId, String name, TransactionType type, String month,
                                      LocalDate dueDate, OccurrenceStatus status, LocalDate paidDate, BigDecimal amount,
                                      boolean variableAmount, Long expenseId, Long accountId, String accountName,
-                                     Long paymentMethodId, String paymentMethodName, String categoryIcon, String categoryColor) {
+                                     Long paymentMethodId, String paymentMethodName, Long categoryId, String categoryName,
+                                     String categoryIcon, String categoryColor) {
         static OccurrenceResponse fromEntity(RecurringOccurrence o) {
             RecurringPayment p = o.getRecurring();
+            // a paid one shows the account and method it was paid with (they may be others); a pending one, its own or the rule's
+            boolean paid = o.getStatus() == OccurrenceStatus.PAID && o.getExpense() != null;
+            Account account = paid ? o.getExpense().getAccount() : o.account();
+            PaymentMethod method = paid ? o.getExpense().getPaymentMethod() : o.paymentMethod();
+            Category category = o.category();
             return new OccurrenceResponse(o.getId(), p.getId(), p.getName(), p.getType(), o.getMonth(), o.getDueDate(),
                     o.getStatus(), o.getStatus() == OccurrenceStatus.PAID ? o.getPaidDate() : null, o.getAmount(), p.isVariableAmount(),
                     o.getExpense() == null ? null : o.getExpense().getId(),
-                    p.getAccount().getId(), p.getAccount().getName(),
-                    p.getPaymentMethod() == null ? null : p.getPaymentMethod().getId(),
-                    p.getPaymentMethod() == null ? null : p.getPaymentMethod().getName(),
-                    p.getCategory() == null ? null : p.getCategory().getIcon(),
-                    p.getCategory() == null ? null : p.getCategory().getColor());
+                    account.getId(), account.getName(),
+                    method == null ? null : method.getId(),
+                    method == null ? null : method.getName(),
+                    category == null ? null : category.getId(), category == null ? null : category.getName(),
+                    category == null ? null : category.getIcon(), category == null ? null : category.getColor());
         }
     }
 }

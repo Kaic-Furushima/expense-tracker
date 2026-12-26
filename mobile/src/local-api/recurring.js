@@ -23,10 +23,15 @@ const RULE_SELECT = `select r.*, a.name acc_name, m.name pm_name, c.name cat_nam
     from recurring_payments r join accounts a on a.id = r.account_id
     left join payment_methods m on m.id = r.payment_method_id left join categories c on c.id = r.category_id`;
 
-const OCCURRENCE_SELECT = `select o.*, r.name, r.type, r.variable_amount, r.auto_pay, r.account_id, r.payment_method_id, a.name acc_name,
-    m.name pm_name, c.icon cat_icon, c.color cat_color, r.amount_cents rule_cents, r.active
-    from recurring_occurrences o join recurring_payments r on r.id = o.recurring_id join accounts a on a.id = r.account_id
-    left join payment_methods m on m.id = r.payment_method_id left join categories c on c.id = r.category_id`;
+const OCCURRENCE_SELECT = `select o.*, r.name, r.type, r.variable_amount, r.auto_pay,
+    coalesce(o.own_account_id, r.account_id) account_id, coalesce(o.own_payment_method_id, r.payment_method_id) payment_method_id,
+    coalesce(o.own_category_id, r.category_id) category_id, a.name acc_name, m.name pm_name, c.name cat_name, c.icon cat_icon, c.color cat_color, r.amount_cents rule_cents, r.active,
+    e.account_id paid_account_id, ea.name paid_acc_name, e.payment_method_id paid_method_id, em.name paid_pm_name
+    from recurring_occurrences o left join expenses e on e.id = o.expense_id left join accounts ea on ea.id = e.account_id
+    left join payment_methods em on em.id = e.payment_method_id join recurring_payments r on r.id = o.recurring_id
+    join accounts a on a.id = coalesce(o.own_account_id, r.account_id)
+    left join payment_methods m on m.id = coalesce(o.own_payment_method_id, r.payment_method_id)
+    left join categories c on c.id = coalesce(o.own_category_id, r.category_id)`;
 
 /**
  * Pagamentos recorrentes: uma regra (nome, valor, dia do mes) e uma ocorrencia por mes. A ocorrencia fica pendente ate
@@ -110,6 +115,42 @@ export class Recurring {
     }
 
     /**
+     * Troca a conta, a forma de pagamento ou a categoria de varias regras de uma vez. Vale para as cobrancas ainda nao pagas e
+     * as proximas (elas seguem a regra); o que ja foi pago fica como foi. A conta nova precisa ser da mesma moeda.
+     */
+    batch({ids, action, categoryId, accountId, paymentMethodId}) {
+        const list = ids ?? [];
+        if (!list.length || list.length > 500) throw badRequest('Selecione de 1 a 500 pagamentos recorrentes.');
+        return this.db.tx(() => {
+            const rules = list.map(id => this.rule(id));
+            // uma pendente que tinha o seu proprio valor volta a seguir a regra
+            const set = (column, value) => rules.forEach(r => {
+                this.db.run(`update recurring_payments set ${column} = ?, updated_at = ? where id = ?`, [value, this.db.now(), r.id]);
+                this.db.run(`update recurring_occurrences set own_${column} = null, updated_at = ? where recurring_id = ? and status = 'PENDING' and own_${column} is not null`,
+                    [this.db.now(), r.id]);
+            });
+            switch (String(action ?? '').toUpperCase()) {
+                case 'SET_ACCOUNT':
+                    if (accountId == null) throw badRequest('Informe a conta.');
+                    rules.forEach(r => this.catalog.requireSameCurrency(r.account_id, accountId));
+                    set('account_id', accountId);
+                    break;
+                case 'SET_PAYMENT_METHOD':
+                    if (paymentMethodId != null) this.catalog.method(paymentMethodId);
+                    set('payment_method_id', paymentMethodId ?? null);
+                    break;
+                case 'SET_CATEGORY':
+                    rules.forEach(r => this.catalog.requireKind(categoryId ?? null, r.type));
+                    set('category_id', categoryId ?? null);
+                    break;
+                default:
+                    throw badRequest(`Ação desconhecida: ${action}`);
+            }
+            return {count: rules.length};
+        });
+    }
+
+    /**
      * Excluir a regra apaga as ocorrencias. Os lancamentos ja criados por elas ficam, a menos que `withTransactions`:
      * eles vao para a lixeira e o valor sai do saldo.
      */
@@ -162,13 +203,15 @@ export class Recurring {
 
     // ---- ocorrencias ----
 
+    /** A paga mostra a conta e a forma com que foi paga (podem ser outras); a pendente, as proprias dela ou as da regra. */
     occurrenceResponse(o) {
+        const paid = o.status === 'PAID' && o.paid_account_id != null;
         return {
             id: o.id, recurringId: o.recurring_id, name: o.name, type: o.type, month: o.occurrence_month, dueDate: o.due_date,
             status: o.status, paidDate: o.status === 'PAID' ? o.paid_date : null, amount: fromCents(o.amount_cents), variableAmount: !!o.variable_amount,
-            expenseId: o.expense_id, accountId: o.account_id, accountName: o.acc_name,
-            paymentMethodId: o.payment_method_id, paymentMethodName: o.pm_name ?? null,
-            categoryIcon: o.cat_icon ?? null, categoryColor: o.cat_color ?? null
+            expenseId: o.expense_id, accountId: paid ? o.paid_account_id : o.account_id, accountName: paid ? o.paid_acc_name : o.acc_name,
+            paymentMethodId: paid ? o.paid_method_id : o.payment_method_id, paymentMethodName: (paid ? o.paid_pm_name : o.pm_name) ?? null,
+            categoryId: o.category_id ?? null, categoryName: o.cat_name ?? null, categoryIcon: o.cat_icon ?? null, categoryColor: o.cat_color ?? null
         };
     }
 
@@ -176,6 +219,37 @@ export class Recurring {
         const row = this.db.get(`${OCCURRENCE_SELECT} where o.id = ?`, [id]);
         if (!row) throw notFound(`Ocorrência não encontrada: ${id}`);
         return row;
+    }
+
+    /**
+     * Troca a conta, a forma ou a categoria so destas cobrancas (os outros meses continuam seguindo a regra); nulo volta a
+     * seguir a regra. As que ja foram pagas ficam como estao: o lancamento delas e que se edita.
+     */
+    batchOccurrences({ids, action, categoryId, accountId, paymentMethodId}) {
+        const list = ids ?? [];
+        if (!list.length || list.length > 500) throw badRequest('Selecione de 1 a 500 pagamentos recorrentes.');
+        return this.db.tx(() => {
+            const open = list.map(id => this.occurrence(id)).filter(o => o.status !== 'PAID');
+            const set = (column, value) => open.forEach(o =>
+                this.db.run(`update recurring_occurrences set ${column} = ?, updated_at = ? where id = ?`, [value ?? null, this.db.now(), o.id]));
+            switch (String(action ?? '').toUpperCase()) {
+                case 'SET_ACCOUNT':
+                    if (accountId != null) open.forEach(o => this.catalog.requireSameCurrency(o.account_id, accountId));
+                    set('own_account_id', accountId);
+                    break;
+                case 'SET_PAYMENT_METHOD':
+                    if (paymentMethodId != null) this.catalog.method(paymentMethodId);
+                    set('own_payment_method_id', paymentMethodId);
+                    break;
+                case 'SET_CATEGORY':
+                    open.forEach(o => this.catalog.requireKind(categoryId ?? null, o.type));
+                    set('own_category_id', categoryId);
+                    break;
+                default:
+                    throw badRequest(`Ação desconhecida: ${action}`);
+            }
+            return {count: open.length};
+        });
     }
 
     /** O que vence num mes (criando antes o que falta), inclusive o que ja foi pago ou pulado. */
@@ -257,11 +331,11 @@ export class Recurring {
         const cents = amount != null ? toCents(amount) : o.amount_cents ?? o.rule_cents;
         if (cents == null || cents <= 0) throw badRequest('Informe o valor deste pagamento.');
         const rule = this.db.get('select * from recurring_payments where id = ?', [o.recurring_id]);
-        const account = accountId == null ? this.catalog.account(rule.account_id) : this.catalog.account(accountId);
+        const account = accountId == null ? this.catalog.account(o.account_id) : this.catalog.account(accountId);
         if (methodId != null) this.catalog.method(methodId);
         const expenseId = this.expenses.insert({
             name: rule.name, description: 'Pagamento recorrente', amountCents: cents, date, type: rule.type, status: 'PAID',
-            categoryId: rule.category_id, accountId: account.id, paymentMethodId: methodId ?? rule.payment_method_id, tagIds: []
+            categoryId: o.category_id, accountId: account.id, paymentMethodId: methodId ?? o.payment_method_id, tagIds: []
         });
         this.db.run("update recurring_occurrences set status = 'PAID', paid_date = ?, amount_cents = ?, expense_id = ?, updated_at = ? where id = ?",
             [date, cents, expenseId, this.db.now(), o.id]);
@@ -313,7 +387,8 @@ export class Recurring {
         for (const o of this.db.all(`${OCCURRENCE_SELECT} where o.status = 'PENDING' and o.due_date <= ? order by o.due_date, o.id`, [end])) {
             if (!o.active || (accountId != null && accountId !== o.account_id)) continue;
             items.push({kind: 'OCCURRENCE', id: o.id, date: o.due_date, name: o.name, type: o.type, cents: unknownOrRule(o),
-                accountName: o.acc_name, overdue: o.due_date < today, recurringId: o.recurring_id});
+                accountName: o.acc_name, overdue: o.due_date < today, recurringId: o.recurring_id,
+                accountId: o.account_id, paymentMethodId: o.payment_method_id, categoryId: o.category_id});
         }
         const current = today.slice(0, 7);
         for (const r of this.db.all(`${RULE_SELECT} where r.active = 1`)) {
@@ -324,7 +399,8 @@ export class Recurring {
                 const due = dueDate(m, r.day_of_month);
                 if (!hits(r, m) || due > end || existing.has(m)) continue;
                 items.push({kind: 'OCCURRENCE', id: null, date: due, name: r.name, type: r.type, cents: r.variable_amount ? null : r.amount_cents,
-                    accountName: r.acc_name, overdue: false, recurringId: r.id});
+                    accountName: r.acc_name, overdue: false, recurringId: r.id,
+                    accountId: r.account_id, paymentMethodId: r.payment_method_id, categoryId: r.category_id});
             }
         }
         return items;

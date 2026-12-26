@@ -3,6 +3,7 @@ package com.kaic.expensetracker.service;
 import com.kaic.expensetracker.model.PaymentMethod;
 import com.kaic.expensetracker.repository.ExpenseRepository;
 import com.kaic.expensetracker.repository.PaymentMethodRepository;
+import com.kaic.expensetracker.repository.RecurringOccurrenceRepository;
 import com.kaic.expensetracker.repository.RecurringPaymentRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,12 +19,15 @@ public class PaymentMethodService {
     private final PaymentMethodRepository paymentMethodRepository;
     private final ExpenseRepository expenseRepository;
     private final RecurringPaymentRepository recurringPaymentRepository;
+    private final RecurringOccurrenceRepository occurrenceRepository;
 
     public PaymentMethodService(PaymentMethodRepository paymentMethodRepository, ExpenseRepository expenseRepository,
-                                RecurringPaymentRepository recurringPaymentRepository) {
+                                RecurringPaymentRepository recurringPaymentRepository,
+                                RecurringOccurrenceRepository occurrenceRepository) {
         this.paymentMethodRepository = paymentMethodRepository;
         this.expenseRepository = expenseRepository;
         this.recurringPaymentRepository = recurringPaymentRepository;
+        this.occurrenceRepository = occurrenceRepository;
     }
 
     public List<PaymentMethod> findAll() {
@@ -62,6 +66,7 @@ public class PaymentMethodService {
         PaymentMethod method = getOrThrow(id);
         expenseRepository.detachPaymentMethod(id);
         recurringPaymentRepository.detachPaymentMethod(method);
+        occurrenceRepository.detachPaymentMethod(method);
         paymentMethodRepository.delete(method);
     }
 }
