@@ -25,7 +25,7 @@ import {Upcoming} from './upcoming.js';
 import {Wishes} from './wishes.js';
 import {isoDate} from './util.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const NOT_YET = 'Este recurso ainda não está disponível no aplicativo do celular.';
 
 /**
