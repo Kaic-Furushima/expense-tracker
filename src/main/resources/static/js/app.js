@@ -651,6 +651,8 @@ function flashIn(els, delay = 0) {
 function render() {
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
     if (state.tab !== 'transactions' && state.sel.on) setSelecting0();
+    if (state.tab !== 'home') homeEditing = false;
+    $('.main').dataset.tab = state.tab; // on a wide screen only the home uses the whole width
     $('#fab').hidden = state.tab === 'more' || state.tab === 'goals' || state.sel.on;
     paintBell();
     paintProfileButton();
@@ -810,6 +812,146 @@ function homeTotal() {
         sub: mine.hasSaved ? `Guardado: ${esc(money(mine.saved, view))}` : '', others: others ? `Outras moedas: ${others}` : '', color: ''};
 }
 
+/* ---------- Home layout (wide screens): columns, order and double-width blocks, chosen by the person and kept on this device ---------- */
+const HOME_WIDGETS = ['welcome', 'balance', 'upcoming', 'due', 'categories', 'trend'];
+const HOME_LAYOUT_KEY = 'desktopHomeLayout';
+let homeLayoutMedia, homeWideMedia, homeResize;
+const HOME_GAP = 20; // px between two blocks, one above the other
+let homeEditing = false; // outlives a repaint (another month, new data); leaving the home screen ends it
+
+function readHomeLayout() {
+    let saved;
+    try { saved = JSON.parse(safeStorage.get(HOME_LAYOUT_KEY)); } catch (error) { saved = null; }
+    const known = values => Array.isArray(values) ? [...new Set(values.filter(id => HOME_WIDGETS.includes(id)))] : [];
+    const order = known(saved?.order);
+    return {columns: [1, 2, 3].includes(saved?.columns) ? saved.columns : 2,
+        order: [...order, ...HOME_WIDGETS.filter(id => !order.includes(id))], wide: known(saved?.wide)};
+}
+
+function homeWidget(id, title, content) {
+    if (!content) return '';
+    return `<section class="stack home-widget" data-widget="${id}">
+        <div class="home-widget-tools">
+            <span class="home-grip" draggable="true" title="Arrastar bloco" aria-hidden="true">${ico('grip')}</span>
+            <strong>${title}</strong>
+            <button type="button" data-step="-1" title="Mover para antes" aria-label="Mover para antes">${ico('chevron-left')}</button>
+            <button type="button" data-step="1" title="Mover para depois" aria-label="Mover para depois">${ico('chevron-right')}</button>
+            <button type="button" data-span title="Largura dupla" aria-label="Largura dupla" aria-pressed="false">${ico('columns')}</button>
+        </div>${content}</section>`;
+}
+
+function bindHomeLayout(root) {
+    const grid = $('.home-grid', root), toolbar = $('.home-layout', root);
+    const toggle = $('[data-layout-edit]', toolbar);
+    const widgets = new Map($$('[data-widget]', grid).map(widget => [widget.dataset.widget, widget]));
+    const media = homeLayoutMedia ??= matchMedia('(min-width: 900px)');
+    const wideMedia = homeWideMedia ??= matchMedia('(min-width: 1200px)');
+    let layout = readHomeLayout(), dragged, highlighted;
+    // Each block takes as many 1px rows as it is tall, so a short one leaves no hole below it; the columns are given in
+    // reading order, so a block that grows ("Ver itens") never sends another one to a different column.
+    const fit = widget => { widget.style.gridRowEnd = `span ${Math.ceil(widget.offsetHeight) + HOME_GAP}`; };
+    const place = (order, columns) => {
+        let column = 0;
+        order.forEach(id => {
+            const widget = widgets.get(id), span = columns > 1 && layout.wide.includes(id) ? 2 : 1;
+            if (column + span > columns) column = 0;
+            widget.style.gridColumn = `${column + 1} / span ${span}`;
+            column = (column + span) % columns;
+            fit(widget);
+        });
+    };
+    const apply = () => {
+        const order = (media.matches ? layout.order : HOME_WIDGETS).filter(id => widgets.has(id));
+        const columns = wideMedia.matches ? layout.columns : Math.min(layout.columns, 2);
+        const focused = document.activeElement;
+        order.forEach((id, index) => {
+            const widget = widgets.get(id);
+            if (grid.children[index] !== widget) grid.insertBefore(widget, grid.children[index]);
+            $('[data-span]', widget).setAttribute('aria-pressed', layout.wide.includes(id));
+            $('[data-span]', widget).disabled = columns === 1;
+            $('[data-step="-1"]', widget).disabled = index === 0;
+            $('[data-step="1"]', widget).disabled = index === order.length - 1;
+        });
+        grid.dataset.columns = columns;
+        root.classList.toggle('home-layout-editing', homeEditing && media.matches);
+        toggle.setAttribute('aria-expanded', homeEditing && media.matches);
+        toggle.innerHTML = `${ico(homeEditing ? 'check' : 'settings')}<span>${homeEditing ? 'Concluir edição' : 'Personalizar painel'}</span>`;
+        place(order, columns);
+        if (grid.contains(focused) && document.activeElement !== focused) {
+            const target = focused.disabled ? $('button:not(:disabled)', focused.closest('.home-widget-tools')) : focused;
+            target?.focus({preventScroll: true});
+        }
+        $$('[data-columns]', toolbar).forEach(button => {
+            const count = Number(button.dataset.columns);
+            button.disabled = count === 3 && !wideMedia.matches;
+            button.setAttribute('aria-pressed', count === columns);
+        });
+    };
+    const save = () => { safeStorage.set(HOME_LAYOUT_KEY, JSON.stringify(layout)); apply(); };
+    const move = (from, to) => {
+        if (!to || from === to) return;
+        const index = layout.order.indexOf(to);
+        layout.order.splice(layout.order.indexOf(from), 1);
+        layout.order.splice(index, 0, from);
+        save();
+    };
+    const clearDrag = () => {
+        highlighted?.classList.remove('home-drop-target');
+        highlighted = dragged = null;
+    };
+    toggle.onclick = () => { homeEditing = !homeEditing; apply(); };
+    $$('[data-columns]', toolbar).forEach(button => button.onclick = () => { layout.columns = Number(button.dataset.columns); save(); });
+    $('[data-layout-reset]', toolbar).onclick = () => {
+        layout = {columns: 2, order: [...HOME_WIDGETS], wide: []};
+        save();
+    };
+    grid.onclick = event => {
+        const button = event.target.closest('button[data-step], button[data-span]');
+        if (!homeEditing || !button) return;
+        const widget = button.closest('[data-widget]'), id = widget.dataset.widget;
+        if (button.hasAttribute('data-span')) {
+            layout.wide = layout.wide.includes(id) ? layout.wide.filter(key => key !== id) : [...layout.wide, id];
+            save();
+        } else {
+            const neighbor = Number(button.dataset.step) < 0 ? widget.previousElementSibling : widget.nextElementSibling;
+            move(id, neighbor?.dataset.widget);
+        }
+    };
+    grid.ondragstart = event => {
+        const handle = event.target.closest('.home-grip');
+        if (!homeEditing || !handle) return;
+        dragged = handle.closest('[data-widget]');
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', dragged.dataset.widget);
+        event.dataTransfer.setDragImage(dragged, 20, 20); // the whole block follows the pointer, not just the handle
+    };
+    grid.ondragover = event => {
+        if (!dragged) return;
+        const target = event.target.closest('[data-widget]');
+        if (target !== highlighted) highlighted?.classList.remove('home-drop-target');
+        highlighted = target;
+        if (!target || target === dragged) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        target.classList.add('home-drop-target');
+    };
+    grid.ondragleave = event => {
+        if (!grid.contains(event.relatedTarget)) highlighted?.classList.remove('home-drop-target');
+    };
+    grid.ondrop = event => {
+        if (!dragged) return;
+        event.preventDefault();
+        move(dragged.dataset.widget, event.target.closest('[data-widget]')?.dataset.widget);
+        clearDrag();
+    };
+    grid.ondragend = clearDrag;
+    media.onchange = wideMedia.onchange = () => { if (grid.isConnected) apply(); };
+    homeResize?.disconnect();
+    homeResize = new ResizeObserver(entries => entries.forEach(entry => fit(entry.target)));
+    widgets.forEach(widget => homeResize.observe(widget));
+    apply();
+}
+
 function renderHome() {
     const s = state.summary;
     const total = homeTotal();
@@ -827,9 +969,17 @@ function renderHome() {
         <div class="hero-note forecast">Lucro previsto do mês: <strong>${money(s.projectedBalance)}</strong> ${thisMonth ? '' : pending}</div>`
         : '';
 
-    $('#view').innerHTML = `<div class="home-grid"><div class="stack home-main">
-        ${welcomeCard()}
-        <div class="card hero" ${total.color ? `style="--primary:${total.color};--on-primary:${readableOn(total.color)}"` : ''}>
+    $('#view').innerHTML = `<div class="home-layout">
+        <div class="home-layout-options" role="group" aria-label="Colunas do painel">
+            <button type="button" data-columns="1" aria-label="1 coluna">1</button>
+            <button type="button" data-columns="2" aria-label="2 colunas">2</button>
+            <button type="button" data-columns="3" aria-label="3 colunas">3</button>
+        </div>
+        <button type="button" data-layout-reset title="Restaurar layout" aria-label="Restaurar layout">${ico('reset')}</button>
+        <button type="button" data-layout-edit aria-expanded="false"></button>
+    </div><div class="home-grid">
+        ${homeWidget('welcome', 'Bem-vindo ao Pocketful', welcomeCard())}
+        ${homeWidget('balance', 'Saldo total', `<div class="card hero" ${total.color ? `style="--primary:${total.color};--on-primary:${readableOn(total.color)}"` : ''}>
             <div class="label">${total.label}</div>
             <div class="balance ${total.sub || total.others ? 'has-sub' : ''}">${money(total.value, total.currency)}</div>
             ${total.sub ? `<div class="hero-sub" ${total.others ? 'style="margin-bottom:2px"' : ''}>${total.sub}</div>` : ''}
@@ -841,23 +991,22 @@ function renderHome() {
                 ${Number(s.adjustment) ? `<div class="hero-pill wide" title="Correção de saldo: a diferença entre o saldo do app e o saldo real, anotada à parte (não é receita nem despesa)"><div class="label">${ico('pencil')} Correções</div><div class="v">${Number(s.adjustment) > 0 ? '+ ' : '− '}${money(Math.abs(Number(s.adjustment)))}</div></div>` : ''}
             </div>
             ${forecast}
-        </div>
-        <div id="upcoming-box"></div>
-        ${dueSection()}
-        <h2 class="section-title">Por categoria</h2>
+        </div>`)}
+        ${homeWidget('upcoming', 'Por vir', '<div id="upcoming-box"></div>')}
+        ${homeWidget('due', 'A pagar e a receber', dueSection())}
+        ${homeWidget('categories', 'Por categoria', `<h2 class="section-title">Por categoria</h2>
         <div class="card">${groups.length ? `<div class="donut-wrap">${donut(groups, spent)}
             <div class="legend">${categoryLegend(groups)}</div></div>`
-            : `<div class="empty"><div class="big">${ico('leaf')}</div>Nenhuma despesa neste mês.</div>`}</div>
-    </div>
-        <div class="stack home-side">
-        <h2 class="section-title">Últimos 6 meses</h2>
+            : `<div class="empty"><div class="big">${ico('leaf')}</div>Nenhuma despesa neste mês.</div>`}</div>`)}
+        ${homeWidget('trend', 'Últimos 6 meses', `<h2 class="section-title">Últimos 6 meses</h2>
         <div class="card"><div class="trend">${s.trend.map(t => `<div class="trend-col ${t.month === state.month ? 'current' : ''}">
             <div class="trend-bars" title="${esc(monthLabel(t.month))}: receitas ${esc(money(t.income))}, despesas ${esc(money(t.expense))}">
                 <i class="inc" style="height:${(Number(t.income) / maxTrend) * 100}%"></i>
                 <i class="exp" style="height:${(Number(t.expense) / maxTrend) * 100}%"></i></div>
             <span class="m">${esc(shortMonth(t.month))}</span></div>`).join('')}</div>
-            <div class="small muted" style="margin-top:8px"><span class="income">●</span> Receitas &nbsp; <span class="expense">●</span> Despesas</div></div>
-    </div></div>`;
+            <div class="small muted" style="margin-top:8px"><span class="income">●</span> Receitas &nbsp; <span class="expense">●</span> Despesas</div></div>`)}
+    </div>`;
+    bindHomeLayout($('#view'));
     countUp($('.hero .balance'), total.value, total.currency);
     bindTxRows($('#view'));
     bindDueRows($('#view'));
@@ -867,23 +1016,25 @@ function renderHome() {
     loadUpcoming();
 }
 
-/** The "Por categoria" legend. A category with a name opens its entries when tapped (U6). */
+/** Category filter value for the entries that have no category (the API reads 0 the same way). */
+const NO_CATEGORY = '0';
+
+/** The "Por categoria" legend. Each category, "Sem categoria" included, opens its entries when tapped (U6). */
 function categoryLegend(groups) {
     return groups.map(c => {
         const row = `<span class="dot" style="background:${esc(accentFor(c.color))}"></span>
                 <span class="grow">${ico(c.icon)} ${esc(c.name)}</span>
                 <span class="small muted">${c.percent.toFixed(0)}%</span>
                 <strong>${money(c.total)}</strong>`;
-        const head = c.id
-            ? `<button type="button" class="legend-row legend-link" data-root="${c.id}" data-hold="category:${c.id}" title="Ver os lançamentos desta categoria">${row}</button>`
-            : `<div class="legend-row">${row}</div>`;
+        const head = `<button type="button" class="legend-row legend-link" data-root="${c.id ?? NO_CATEGORY}" ${c.id ? `data-hold="category:${c.id}"` : ''} title="Ver os lançamentos desta categoria">${row}</button>`;
         return head + c.children.map(k => `<div class="legend-row sub"><span class="grow">↳ ${esc(k.name)}</span><span class="small muted">${money(k.total)}</span></div>`).join('');
     }).join('');
 }
 
 function bindCategoryLinks(root) {
     $$('[data-root]', root).forEach(b => b.onclick = () => {
-        Object.assign(state.filter, {categoryId: b.dataset.root, type: '', from: '', to: '', all: false, open: false});
+        // a category is already only for expenses or only for income; "Sem categoria" has both, and the legend counts expenses
+        Object.assign(state.filter, {categoryId: b.dataset.root, type: b.dataset.root === NO_CATEGORY ? 'EXPENSE' : '', from: '', to: '', all: false, open: false});
         state.rangeTx = null;
         goTo('transactions');
     });
@@ -1055,7 +1206,7 @@ function renderTransactions() {
         </div>
         ${f.open ? `<div class="card filters">
             <div class="grid2">
-                <div class="field"><label for="fl-cat">Categoria</label><select id="fl-cat"><option value="">Todas</option>${orderedCategories().map(c =>
+                <div class="field"><label for="fl-cat">Categoria</label><select id="fl-cat"><option value="">Todas</option><option value="${NO_CATEGORY}" ${f.categoryId === NO_CATEGORY ? 'selected' : ''}>Sem categoria</option>${orderedCategories().map(c =>
                     `<option value="${c.id}" ${String(c.id) === String(f.categoryId) ? 'selected' : ''}>${esc(catOptionLabel(c))}</option>`).join('')}</select></div>
                 <div class="field"><label for="fl-method">Forma de pagamento</label><select id="fl-method"><option value="">Todas</option>${state.methods.map(m =>
                     `<option value="${m.id}" ${String(m.id) === String(f.methodId) ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
@@ -1176,7 +1327,7 @@ async function paintTransactions() {
             (!type || (type === 'PENDING' ? t.status === 'PENDING' : t.type === type)) &&
             (!q || [t.name, t.description, t.accountName, t.paymentMethodName, txCategoryLabel(t)].some(v => (v || '').toLowerCase().includes(q))
                 || (t.tags || []).some(x => x.includes(tagQuery))) &&
-            (categoryId == null || t.categoryId === categoryId || t.categoryParentId === categoryId) &&
+            (categoryId == null || (t.categoryId ?? 0) === categoryId || t.categoryParentId === categoryId) &&
             (methodId == null || t.paymentMethodId === methodId) &&
             (Number.isNaN(min) || Number(t.amount) >= min) &&
             (Number.isNaN(max) || Number(t.amount) <= max)
@@ -1190,7 +1341,7 @@ async function paintTransactions() {
         listedDue().map(occAsTx).filter(t => loaded(t.date) &&
             (!type || type === 'PENDING' || t.type === type) &&
             (!q || [t.name, t.accountName, t.paymentMethodName, txCategoryLabel(t)].some(v => (v || '').toLowerCase().includes(q))) &&
-            (categoryId == null || t.categoryId === categoryId || catById(t.categoryId)?.parentId === categoryId) &&
+            (categoryId == null || (t.categoryId ?? 0) === categoryId || catById(t.categoryId)?.parentId === categoryId) &&
             (methodId == null || t.paymentMethodName === (state.methods.find(m => m.id === methodId) || {}).name)
         ).forEach(t => items.push({date: t.date, tx: t}));
     }
@@ -1790,8 +1941,24 @@ function openTransactionSheet(item, prefill) {
     bindAmountInput($('#f-amount', sheet));
     bindAmountInput($('#f-toamount', sheet));
     // between accounts in different currencies the person gives both sides (there is no automatic rate)
-    $('#f-from', sheet).addEventListener('change', paintToAmount);
-    $('#f-to', sheet).addEventListener('change', paintToAmount);
+    const fromSel = $('#f-from', sheet), toSel = $('#f-to', sheet);
+    let lastFrom = fromSel.value, lastTo = toSel.value;
+    /** Picking on one side the account already on the other swaps the two, so a transfer never goes to its own account. */
+    const onTransferAccount = changed => {
+        if (fromSel.value === toSel.value) {
+            const other = changed === fromSel ? toSel : fromSel;
+            const previous = changed === fromSel ? lastFrom : lastTo;
+            const options = [...other.options].filter(o => o.value !== changed.value);
+            // an archived account is only listed on the side it was saved on: then any other account will do
+            const next = options.find(o => o.value === previous) || options[0];
+            if (next) other.value = next.value;
+        }
+        lastFrom = fromSel.value;
+        lastTo = toSel.value;
+        paintToAmount();
+    };
+    fromSel.addEventListener('change', () => onTransferAccount(fromSel));
+    toSel.addEventListener('change', () => onTransferAccount(toSel));
     $('#f-amount', sheet).addEventListener('input', paintPlanHints);
     paintMode();
     autoStatus();

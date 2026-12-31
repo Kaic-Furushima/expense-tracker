@@ -107,19 +107,26 @@ h1, h2, h3, p { margin: 0; }
 .fab:active { transform: scale(.94); }
 
 @media (min-width: 900px) {
+    .app { --desktop-nav-h: 58px; }
     .nav {
-        top: 0; right: auto; bottom: 0; width: 220px; height: auto;
-        flex-direction: column; justify-content: flex-start; gap: 4px;
-        padding: 20px 12px; border-top: 0; border-right: 1px solid var(--border);
+        position: sticky; top: 0; bottom: auto; height: var(--desktop-nav-h);
+        align-items: center; gap: 4px;
+        padding: 0 max(32px, calc((100% - 1440px) / 2));
+        border-top: 0; border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 10px; padding: 8px 12px 20px; font-weight: 800; font-size: 1.05rem; }
+    .brand { display: flex; align-items: center; gap: 8px; margin-right: 20px; font-weight: 800; font-size: 1.05rem; }
     .brand-mark { font-size: 1.6rem; }
-    .nav-item { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 12px 14px; border-radius: 14px; font-size: .95rem; }
+    .nav-item { flex: none; flex-direction: row; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 8px; font-size: .9rem; }
     .nav-item:hover { background: var(--surface-2); }
     .nav-item.active { background: var(--primary-soft); }
-    .main { margin-left: 220px; max-width: none; padding: 0 32px 100px; }
-    .view, .topbar { max-width: 760px; margin-left: auto; margin-right: auto; }
-    .fab { bottom: 28px; right: 32px; }
+    .main { max-width: 1504px; padding: 0 32px 100px; }
+    .main:not([data-tab="home"]) { max-width: 1024px; } /* lists: the name and the amount stay close enough to read as one line */
+    .topbar { top: var(--desktop-nav-h); }
+    /* in the top bar, where it covers no amounts */
+    .fab {
+        top: 9px; bottom: auto; right: 32px; right: max(32px, calc((100% - 1440px) / 2));
+        width: 48px; height: 40px; border-radius: 8px; font-size: 1.4rem; box-shadow: none;
+    }
 }
 
 /* ---------- Cards ---------- */
@@ -522,9 +529,40 @@ select { appearance: auto; }
 /* On a phone the top bar (month, account, theme) does not fit in one row: the right-hand part moves to a second row. */
 @media (max-width: 480px) { .topbar { flex-wrap: wrap; row-gap: 6px; } }
 
-/* the home screen is one column on every screen size; "Últimos 6 meses" comes last */
 .home-grid { display: flex; flex-direction: column; gap: 14px; }
-.home-main, .home-side { min-width: 0; }
+.home-widget { min-width: 0; }
+.home-layout, .home-widget-tools { display: none; }
+
+@media (min-width: 900px) {
+    .home-layout { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-bottom: 12px; }
+    .home-layout button, .home-widget-tools button, .home-grip {
+        display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0; border-radius: 6px;
+    }
+    .home-layout button { background: var(--surface); }
+    .home-layout [data-layout-edit] { display: flex; align-items: center; gap: 6px; padding: 0 10px; font-size: .82rem; font-weight: 700; }
+    .home-layout button:hover, .home-widget-tools button:hover { background: var(--surface-2); }
+    .home-layout button[aria-pressed="true"], .home-widget-tools button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary); }
+    .home-layout-options, .home-layout [data-layout-reset] { display: none; }
+    .home-layout-editing .home-layout-options { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; }
+    .home-layout-editing .home-layout [data-layout-reset] { display: grid; }
+    .home-grid { display: grid; grid-template-columns: repeat(var(--home-columns, 1), minmax(0, 1fr)); grid-auto-rows: 1px; grid-auto-flow: dense; gap: 0 20px; align-items: start; } /* row and column of each block: bindHomeLayout */
+    .home-grid[data-columns="2"] { --home-columns: 2; }
+    .home-grid[data-columns="3"] { --home-columns: 3; }
+    .home-widget { overflow-wrap: anywhere; }
+    .home-widget .trend { height: 180px; }
+    .home-widget .legend { min-width: min(100%, 270px); } /* in a narrow block it goes below the donut instead of cutting the names */
+    .home-layout-editing .home-widget { outline: 1px dashed var(--border); outline-offset: 3px; border-radius: var(--radius); }
+    .home-layout-editing .home-widget.home-drop-target { outline: 2px solid var(--primary); }
+    .home-layout-editing .home-widget-tools {
+        display: flex; align-items: center; gap: 4px; padding: 4px;
+        background: var(--surface); border-radius: 8px; color: var(--muted); font-size: .82rem;
+    }
+    .home-widget-tools strong { flex: 1; }
+    .home-layout-editing .home-widget .section-title { display: none; } /* the tools already show the name */
+    .home-layout button:disabled, .home-widget-tools button:disabled { opacity: .35; cursor: default; }
+    .home-grip { cursor: grab; }
+    .home-grip > svg { pointer-events: none; }
+}
 
 /* ---------- Dropdown próprio (select.js): botão no lugar do <select> e lista em folha ---------- */
 select.pick-native { position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; border: 0; opacity: 0; overflow: hidden; pointer-events: none; }

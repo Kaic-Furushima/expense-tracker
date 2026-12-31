@@ -8,8 +8,15 @@ import {HttpError} from './local-api/http.js';
 export const KEEP = 30;
 export const KEEP_AUTOMATIC = 7;
 
-const NAME = /^backup-\d{8}-\d{6}(-\d+)?(-antes-de-restaurar|-auto)?\.json$/;
+const NAME = /^backup-(\d{8}-\d{6})(?:-(\d+))?(?:-antes-de-restaurar|-auto)?\.json$/;
 const pad = n => String(n).padStart(2, '0');
+
+/** Mais novo primeiro. O numero conta como numero: "-10" veio depois de "-2", e o primeiro do segundo nao tem numero. */
+function newestNameFirst(left, right) {
+    const [, leftStamp, leftNumber = '1'] = NAME.exec(left);
+    const [, rightStamp, rightNumber = '1'] = NAME.exec(right);
+    return rightStamp.localeCompare(leftStamp) || Number(rightNumber) - Number(leftNumber);
+}
 
 export function stampOf(date) {
     return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
@@ -31,32 +38,54 @@ export class MemoryBackupStore {
  */
 export function createBackupHttp({backup, store, clock = () => new Date(), folder = null, folderPrefix = ''}) {
     let lastFolderError = null;
+    let pending = Promise.resolve();
     const ownFile = name => name.startsWith(folderPrefix) && NAME.test(name.slice(folderPrefix.length));
 
-    const list = async () => (await store.list()).sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.name < b.name ? 1 : -1));
+    const list = async () => (await store.list()).sort((left, right) =>
+        right.createdAt.localeCompare(left.createdAt) || newestNameFirst(left.name, right.name));
 
-    async function uniqueName(suffix) {
-        const base = `backup-${stampOf(clock())}`;
-        let name = `${base}${suffix}.json`;
-        for (let n = 2; await store.get(name); n++) name = `${base}-${n}${suffix}.json`;
-        return name;
+    /** Um backup de cada vez: dois ao mesmo tempo escolheriam o mesmo nome. */
+    function enqueue(task) {
+        const result = pending.then(task);
+        pending = result.catch(() => {});
+        return result;
+    }
+
+    function uniqueName(suffix, date, names) {
+        const stamp = stampOf(date);
+        let last = 0;
+        for (const name of names) {
+            const match = NAME.exec(name);
+            if (match?.[1] === stamp) last = Math.max(last, Number(match[2] ?? 1));
+        }
+        return `backup-${stamp}${last ? `-${last + 1}` : ''}${suffix}.json`;
     }
 
     async function create(suffix = '') {
         const content = backup.dump();
-        const entry = {name: await uniqueName(suffix), createdAt: clock().toISOString(), sizeBytes: new Blob([content]).size, content};
+        const date = clock();
+        return enqueue(() => save(suffix, content, date));
+    }
+
+    async function save(suffix, content, date) {
+        const names = (await store.list()).map(entry => entry.name);
+        const target = folder && await folder.get().catch(() => null);
+        if (target) { // sem conseguir listar a pasta, tenta gravar assim mesmo: melhor uma copia do que nenhuma
+            const outside = await folder.list().catch(() => []);
+            names.push(...outside.filter(ownFile).map(name => name.slice(folderPrefix.length)));
+        }
+        const entry = {name: uniqueName(suffix, date, names), createdAt: date.toISOString(), sizeBytes: new Blob([content]).size, content};
         await store.put(entry);
         await prune();
         const result = {name: entry.name, sizeBytes: entry.sizeBytes, createdAt: entry.createdAt};
-        const copy = await copyToFolder(entry);
+        const copy = await copyToFolder(entry, target);
         if (copy.saved) result.folder = copy.saved;
         if (copy.error) result.folderError = copy.error;
         return result;
     }
 
     /** Copia o backup para a pasta escolhida. Nunca derruba o backup: se a pasta falhar, o erro volta junto para ser mostrado. */
-    async function copyToFolder(entry) {
-        const target = folder && await folder.get().catch(() => null);
+    async function copyToFolder(entry, target) {
         if (!target) return {};
         try {
             await folder.write(folderPrefix + entry.name, entry.content);
@@ -71,7 +100,8 @@ export function createBackupHttp({backup, store, clock = () => new Date(), folde
 
     /** Mesmas regras de quantas copias ficam (automaticas separadas das manuais), so nos arquivos que o app criou. */
     async function pruneFolder() {
-        const mine = (await folder.list()).filter(ownFile).sort().reverse();
+        const mine = (await folder.list()).filter(ownFile).sort((left, right) =>
+            newestNameFirst(left.slice(folderPrefix.length), right.slice(folderPrefix.length)));
         const auto = mine.filter(n => n.endsWith('-auto.json'));
         const manual = mine.filter(n => !n.endsWith('-auto.json'));
         for (const n of [...auto.slice(KEEP_AUTOMATIC), ...manual.slice(KEEP)]) await folder.remove(n);
@@ -155,10 +185,13 @@ export function createBackupHttp({backup, store, clock = () => new Date(), folde
     /** Uma copia por dia, enquanto a configuracao "backup automatico" estiver ligada. */
     async function automaticIfDue(enabled) {
         if (!enabled) return false;
-        const last = (await list()).find(b => b.name.endsWith('-auto.json'));
-        if (last && clock().getTime() - Date.parse(last.createdAt) < 24 * 60 * 60 * 1000) return false;
-        await create('-auto');
-        return true;
+        return enqueue(async () => {
+            const last = (await list()).find(b => b.name.endsWith('-auto.json'));
+            const date = clock();
+            if (last && date.getTime() - Date.parse(last.createdAt) < 24 * 60 * 60 * 1000) return false;
+            await save('-auto', backup.dump(), date);
+            return true;
+        });
     }
 
     return {handle, create, automaticIfDue, restoreContent, read};

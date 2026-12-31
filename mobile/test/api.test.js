@@ -89,6 +89,7 @@ describe('lancamentos', () => {
         assert.deepEqual(ok('GET', '/expenses?month=2026-05').map(e => e.name), ['Salário', 'Feijão', 'Arroz']);
         assert.equal(ok('GET', '/expenses?type=INCOME').length, 1);
         assert.equal(ok('GET', `/expenses?categoryId=${mercado.id}`).length, 2);
+        assert.deepEqual(ok('GET', '/expenses?categoryId=0').map(e => e.name), ['Salário', 'Cinema']);
         assert.deepEqual(ok('GET', '/expenses?q=FEIJ').map(e => e.name), ['Feijão']);
         assert.deepEqual(ok('GET', '/expenses?sort=amount,asc').map(e => e.amount), [10, 20, 40, 3000]);
         assert.equal(ok('GET', '/expenses?size=2&page=1').length, 2);

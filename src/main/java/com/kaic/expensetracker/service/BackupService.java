@@ -13,8 +13,10 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -35,7 +37,8 @@ public class BackupService {
     private static final Logger log = LoggerFactory.getLogger(BackupService.class);
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final String AUTOMATIC_SUFFIX = "-auto.sql";
-    private static final Pattern NAME = Pattern.compile("backup-\\d{8}-\\d{6}(-antes-de-restaurar|-auto)?\\.sql");
+    private static final String SAFETY_SUFFIX = "-antes-de-restaurar.sql";
+    private static final Pattern NAME = Pattern.compile("backup-\\d{8}-\\d{6}(?:-\\d+)?(?:-antes-de-restaurar|-auto)?\\.sql");
     /** Manual copies (and the safety copies made before a restore) kept per profile. */
     private static final int KEEP = 30;
     /** Automatic copies kept per profile: the newest seven, so they never push out the manual ones. */
@@ -50,12 +53,14 @@ public class BackupService {
     private final ProfileService profiles;
     private final SettingsService settings;
     private final TransactionTemplate transaction;
+    private final Clock clock;
 
-    public BackupService(JdbcTemplate jdbc, ProfileService profiles, SettingsService settings, PlatformTransactionManager transactions) {
+    public BackupService(JdbcTemplate jdbc, ProfileService profiles, SettingsService settings, PlatformTransactionManager transactions, Clock clock) {
         this.jdbc = jdbc;
         this.profiles = profiles;
         this.settings = settings;
         this.transaction = new TransactionTemplate(transactions);
+        this.clock = clock;
     }
 
     /** Each profile keeps its backups next to its own database. */
@@ -64,7 +69,7 @@ public class BackupService {
     }
 
     public synchronized BackupInfo create() {
-        return write("backup-" + LocalDateTime.now().format(STAMP) + ".sql");
+        return write(".sql");
     }
 
     /**
@@ -77,10 +82,10 @@ public class BackupService {
         }
         Instant last = list().stream().filter(BackupService::isAutomatic)
                 .map(BackupInfo::createdAt).max(Comparator.naturalOrder()).orElse(Instant.EPOCH);
-        if (Instant.now().isBefore(last.plus(EVERY_AUTOMATIC))) {
+        if (clock.instant().isBefore(last.plus(EVERY_AUTOMATIC))) {
             return;
         }
-        write("backup-" + LocalDateTime.now().format(STAMP) + AUTOMATIC_SUFFIX);
+        write(AUTOMATIC_SUFFIX);
     }
 
     public List<BackupInfo> list() {
@@ -129,7 +134,7 @@ public class BackupService {
             return;
         }
         String clean = sanitize(script);
-        BackupInfo safety = write("backup-" + LocalDateTime.now().format(STAMP) + "-antes-de-restaurar.sql");
+        BackupInfo safety = write(SAFETY_SUFFIX);
         Path temp = folder().resolve("restore.tmp");
         try {
             Files.writeString(temp, clean, StandardCharsets.UTF_8);
@@ -155,7 +160,7 @@ public class BackupService {
 
     /** The phone's backup (JSON): written in one transaction, so a bad file leaves the data untouched. */
     private void restoreMobileJson(String content) {
-        write("backup-" + LocalDateTime.now().format(STAMP) + "-antes-de-restaurar.sql");
+        write(SAFETY_SUFFIX);
         try {
             transaction.executeWithoutResult(status -> new MobileBackupImporter(jdbc).restore(content));
         } catch (ResponseStatusException e) {
@@ -187,15 +192,37 @@ public class BackupService {
         }
     }
 
-    private BackupInfo write(String name) {
+    private BackupInfo write(String suffix) {
         try {
-            Files.createDirectories(folder());
-            Path file = folder().resolve(name);
-            jdbc.execute("SCRIPT TO '" + file.toString().replace('\\', '/').replace("'", "''") + "'");
+            Path directory = Files.createDirectories(folder());
+            Path file = reserve(directory, suffix);
+            try {
+                jdbc.execute("SCRIPT TO '" + file.toString().replace('\\', '/').replace("'", "''") + "'");
+            } catch (RuntimeException e) {
+                try {
+                    Files.deleteIfExists(file);
+                } catch (IOException cleanup) {
+                    e.addSuppressed(cleanup);
+                }
+                throw e;
+            }
             prune();
             return info(file);
         } catch (IOException e) {
             throw new IllegalStateException("Não foi possível criar o backup", e);
+        }
+    }
+
+    /** Creates the empty file the backup goes into: a second copy in the same second gets "-2" instead of replacing the first. */
+    private Path reserve(Path directory, String suffix) throws IOException {
+        String base = "backup-" + LocalDateTime.now(clock).format(STAMP);
+        for (int sequence = 1; ; sequence++) {
+            String number = sequence == 1 ? "" : "-" + sequence;
+            try {
+                return Files.createFile(directory.resolve(base + number + suffix));
+            } catch (FileAlreadyExistsException taken) {
+                // tries the next number
+            }
         }
     }
 

@@ -7,6 +7,7 @@ import com.kaic.expensetracker.model.AccountType;
 import com.kaic.expensetracker.model.Expense;
 import com.kaic.expensetracker.model.ExpenseStatus;
 import com.kaic.expensetracker.model.TransactionType;
+import com.kaic.expensetracker.repository.CategoryRepository;
 import com.kaic.expensetracker.service.AccountService;
 import com.kaic.expensetracker.service.ExpenseService;
 import com.kaic.expensetracker.service.TrashService;
@@ -29,6 +30,7 @@ class InstallmentsAndFiltersTest {
     @Autowired private ExpenseService expenseService;
     @Autowired private AccountService accountService;
     @Autowired private TrashService trashService;
+    @Autowired private CategoryRepository categoryRepository;
 
     @BeforeEach
     void setUp() {
@@ -156,6 +158,18 @@ class InstallmentsAndFiltersTest {
         assertEquals(List.of("Um"), last.stream().map(ExpenseResponse::name).toList());
         assertThrows(ResponseStatusException.class, () -> controller.getAll(null, null, null, null, null, null, null, null,
                 null, null, null, null, "date,desc", 0, 0));
+    }
+
+    @Test
+    void categoryZeroFindsOnlyTheEntriesWithoutACategory() {
+        Account bank = account("Sem categoria", AccountType.CHECKING);
+        Long category = categoryRepository.findAll().stream().filter(c -> c.getKind() == TransactionType.EXPENSE).findFirst().orElseThrow().getId();
+        controller.create(new ExpenseController.ExpenseRequest("Com", null, new BigDecimal("1.00"), LocalDate.of(2026, 3, 1),
+                TransactionType.EXPENSE, category, bank.getId(), null, null, null, null));
+        controller.create(buy("Sem", "2.00", LocalDate.of(2026, 3, 2), bank, null));
+
+        assertEquals(List.of("Sem"), controller.getAll(null, null, 0L, bank.getId(), null, null, null, null)
+                .stream().map(ExpenseResponse::name).toList());
     }
 
     @Test

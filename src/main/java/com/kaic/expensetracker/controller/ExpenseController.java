@@ -69,7 +69,8 @@ public class ExpenseController {
 
     /**
      * Lists transactions, newest first. All filters are optional:
-     * {@code month=2026-05}, {@code type=INCOME|EXPENSE}, {@code status=PAID|PENDING}, {@code categoryId},
+     * {@code month=2026-05}, {@code type=INCOME|EXPENSE}, {@code status=PAID|PENDING}, {@code categoryId}
+     * (0 for the ones without a category),
      * {@code accountId}, {@code paymentMethodId}, {@code tag}, free text {@code q}, a date range ({@code from},
      * {@code to}) and an amount range ({@code minAmount}, {@code maxAmount}). {@code sort} is {@code date,desc}
      * (default), {@code date,asc}, {@code amount,desc}, {@code amount,asc} or {@code name,asc}. Without

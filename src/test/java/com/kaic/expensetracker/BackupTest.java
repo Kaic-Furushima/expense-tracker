@@ -1,6 +1,7 @@
 package com.kaic.expensetracker;
 
 import com.kaic.expensetracker.model.Expense;
+import com.kaic.expensetracker.profile.ProfileService;
 import com.kaic.expensetracker.service.AccountService;
 import com.kaic.expensetracker.service.BackupService;
 import com.kaic.expensetracker.service.ExpenseService;
@@ -13,12 +14,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,6 +38,8 @@ class BackupTest {
     @Autowired private SettingsService settings;
     @Autowired private TrashSnapshotService trashEverything;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private ProfileService profiles;
+    @Autowired private PlatformTransactionManager transactions;
 
     @BeforeEach
     void setUp() {
@@ -78,6 +85,30 @@ class BackupTest {
         assertEquals(1, automaticBackups().size(), "uma cópia por dia, não uma a cada verificação");
 
         settings.remove(SettingsService.AUTO_BACKUP);
+    }
+
+    @Test
+    void backupsFromTheSameSecondKeepBothVersions() {
+        Clock clock = Clock.fixed(Instant.parse("2026-02-01T10:11:12Z"), ZoneOffset.UTC);
+        BackupService backups = new BackupService(jdbc, profiles, settings, transactions, clock);
+        spend("Primeira versao");
+        BackupService.BackupInfo first = backups.create();
+        BackupService.BackupInfo second = first;
+        try {
+            String original = backups.read(first.name());
+            spend("Segunda versao");
+            second = backups.create();
+
+            assertEquals("backup-20260201-101112.sql", first.name());
+            assertEquals("backup-20260201-101112-2.sql", second.name());
+            assertEquals(original, backups.read(first.name()));
+            assertTrue(backups.read(second.name()).contains("Segunda versao"));
+            List<String> names = backups.list().stream().map(BackupService.BackupInfo::name).toList();
+            assertTrue(names.containsAll(List.of(first.name(), second.name())));
+        } finally {
+            backups.delete(first.name());
+            backups.delete(second.name());
+        }
     }
 
     @Test

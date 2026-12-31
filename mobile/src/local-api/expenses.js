@@ -69,7 +69,7 @@ export class Expenses {
     }
 
     /**
-     * Lista filtrada. Filtros (todos opcionais): month, type, status, categoryId (acha tambem as subcategorias),
+     * Lista filtrada. Filtros (todos opcionais): month, type, status, categoryId (acha tambem as subcategorias; 0 = sem categoria),
      * accountId, paymentMethodId, tag, q (texto livre), from/to, minAmount/maxAmount. sort: date,desc (padrao),
      * date,asc, amount,desc, amount,asc, name,asc. Com size, devolve uma pagina (page conta a partir de 0).
      */
@@ -87,7 +87,8 @@ export class Expenses {
         if (q.type) { where.push('e.type = ?'); params.push(q.type); }
         if (q.status === 'PAID') where.push("e.status = 'PAID'");
         else if (q.status === 'PENDING') where.push("e.status = 'PENDING'");
-        if (q.categoryId) { where.push('(e.category_id = ? or c.parent_id = ?)'); params.push(Number(q.categoryId), Number(q.categoryId)); }
+        if (q.categoryId != null && Number(q.categoryId) === 0 && q.categoryId !== '') where.push('e.category_id is null');
+        else if (q.categoryId) { where.push('(e.category_id = ? or c.parent_id = ?)'); params.push(Number(q.categoryId), Number(q.categoryId)); }
         if (q.accountId) { where.push('e.account_id = ?'); params.push(Number(q.accountId)); }
         if (q.paymentMethodId) { where.push('e.payment_method_id = ?'); params.push(Number(q.paymentMethodId)); }
         if (q.minAmount) { where.push('e.amount_cents >= ?'); params.push(toCents(q.minAmount)); }

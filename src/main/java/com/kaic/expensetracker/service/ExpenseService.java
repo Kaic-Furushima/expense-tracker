@@ -459,7 +459,9 @@ public class ExpenseService {
             } else if (f.status() == ExpenseStatus.PENDING) {
                 where.add(cb.equal(root.get("status"), ExpenseStatus.PENDING));
             }
-            if (f.categoryId() != null) { // a category also finds what was filed under its subcategories
+            if (f.categoryId() != null && f.categoryId() == 0) { // 0 = the entries without a category
+                where.add(cb.isNull(root.get("category")));
+            } else if (f.categoryId() != null) { // a category also finds what was filed under its subcategories
                 where.add(cb.or(cb.equal(category.get("id"), f.categoryId()),
                         cb.equal(category.get("parent").get("id"), f.categoryId())));
             }

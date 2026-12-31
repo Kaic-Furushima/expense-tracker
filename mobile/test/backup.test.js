@@ -188,9 +188,10 @@ describe('copias guardadas no aparelho', () => {
         assert.equal((await okGo('GET', '/backups')).body.length, 1);
     });
 
-    it('duas copias no mesmo segundo nao se sobrescrevem', async () => {
-        const a = (await okGo('POST', '/backups')).body.name;
-        const b = (await okGo('POST', '/backups')).body.name;
+    it('duas copias simultaneas no mesmo segundo nao se sobrescrevem', async () => {
+        const [first, second] = await Promise.all([okGo('POST', '/backups'), okGo('POST', '/backups')]);
+        const a = first.body.name;
+        const b = second.body.name;
         assert.notEqual(a, b);
         assert.equal((await okGo('GET', '/backups')).body.length, 2);
     });
@@ -238,7 +239,7 @@ describe('copias guardadas no aparelho', () => {
 
     it('copia automatica: so se ligada, uma por dia, e nao expulsa as manuais', async () => {
         assert.equal(await http.automaticIfDue(false), false);
-        assert.equal(await http.automaticIfDue(true), true);
+        assert.deepEqual(await Promise.all([http.automaticIfDue(true), http.automaticIfDue(true)]), [true, false]);
         assert.equal(await http.automaticIfDue(true), false);
         now = new Date(2026, 4, 15, 20, 0, 0);
         assert.equal(await http.automaticIfDue(true), false);
@@ -334,6 +335,33 @@ describe('pasta de backups escolhida pela pessoa', () => {
         assert.equal(mine.length, KEEP);
         assert.ok(folder.files.has('backup-20200101-000000.json'));
         assert.ok(mine.includes('p1_backup-20260515-120000.json') === false, 'os mais antigos saem primeiro');
+    });
+
+    it('mantem as copias mais novas mesmo quando todas tem o mesmo horario', async () => {
+        const folder = fakeFolder();
+        const http = createBackupHttp({backup: api.services.backup, store: new MemoryBackupStore(), clock: () => now, folder});
+        await http.handle('POST', '/backups/folder');
+        const names = [];
+        for (let index = 0; index < KEEP + 3; index++) names.push((await http.create()).name);
+        assert.equal(new Set(names).size, names.length);
+        const recent = names.slice(-KEEP);
+        assert.deepEqual((await http.handle('GET', '/backups')).body.map(entry => entry.name), [...recent].reverse());
+        assert.deepEqual([...folder.files.keys()], recent);
+    });
+
+    it('nao substitui uma copia externa que ja saiu da lista interna', async () => {
+        const folder = fakeFolder();
+        const http = createBackupHttp({backup: api.services.backup, store: new MemoryBackupStore(), clock: () => now, folder});
+        await http.handle('POST', '/backups/folder');
+        const first = await http.create();
+        const original = folder.files.get(first.name);
+        await http.handle('DELETE', `/backups/${first.name}`);
+        spend('Depois da primeira copia', 5, '2026-05-01');
+
+        const second = await http.create();
+        assert.notEqual(second.name, first.name);
+        assert.equal(folder.files.get(first.name), original);
+        assert.equal(folder.files.get(second.name), await http.read(second.name));
     });
 
     it('no navegador (sem pasta) a rota responde 404', async () => {
